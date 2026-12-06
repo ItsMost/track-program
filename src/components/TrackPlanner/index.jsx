@@ -2406,6 +2406,7 @@ export default function TrackFieldPlanner() {
       {showProfileModal && selectedAthlete && (
         <AthleteProfileModal
           athlete={selectedAthlete}
+          athletes={athletes}
           onClose={() => setShowProfileModal(false)}
           onSave={handleSaveProfile}
           onDelete={handleDeleteAthlete}

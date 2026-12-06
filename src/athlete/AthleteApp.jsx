@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Activity, CalendarDays, ClipboardCheck, LineChart, Loader2, LogOut } from 'lucide-react';
+import { Activity, Apple, CalendarDays, ClipboardCheck, LineChart, Loader2, LogOut } from 'lucide-react';
 import { getMyProfile, PortalError } from './api';
 import WeekView from './WeekView.jsx';
 import CheckInForm from './CheckInForm.jsx';
 import GymTimer from './GymTimer.jsx';
 import ProgressView from './ProgressView.jsx';
+import NutritionView from './NutritionView.jsx';
 import ThemeToggle from './ThemeToggle.jsx';
 
 const CODE_KEY = 'tracklab_athlete_code';
@@ -114,15 +115,18 @@ export default function AthleteApp() {
           />
         ) : tab === 'checkin' ? (
           <CheckInForm code={code} today={profile.today} onSaved={() => showToast('Check-in saved')} />
+        ) : tab === 'fuel' ? (
+          <NutritionView code={code} />
         ) : (
           <ProgressView code={code} today={profile.today} />
         )}
       </main>
 
       <nav className="fixed bottom-0 inset-x-0 z-20 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-t border-slate-200 dark:border-slate-800 pb-[env(safe-area-inset-bottom)]">
-        <div className="max-w-md mx-auto grid grid-cols-3">
+        <div className="max-w-md mx-auto grid grid-cols-4">
           <TabButton active={tab === 'week'} onClick={() => setTab('week')} icon={CalendarDays} label="Program" />
           <TabButton active={tab === 'checkin'} onClick={() => setTab('checkin')} icon={ClipboardCheck} label="Check-in" />
+          <TabButton active={tab === 'fuel'} onClick={() => setTab('fuel')} icon={Apple} label="Fuel" />
           <TabButton active={tab === 'progress'} onClick={() => setTab('progress')} icon={LineChart} label="Progress" />
         </div>
       </nav>
