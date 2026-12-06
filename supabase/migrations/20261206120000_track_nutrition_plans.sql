@@ -98,12 +98,12 @@ begin
     from public.track_athlete_nutrition_plans p
    where p.athlete_id = v_id;
 
-  -- today's workout(s): title(s) and whether a "Sports Massage" drill is in it
+  -- today's workout(s): title(s) and whether a "Sports Massage" / "Massage" drill is in it
   select string_agg(nullif(trim(w.workout_title), ''), ' / '),
          coalesce(bool_or(exists (
            select 1 from jsonb_array_elements(
              case when jsonb_typeof(w.drills) = 'array' then w.drills else '[]'::jsonb end) d
-            where lower(trim(coalesce(d ->> 'title', d ->> 'name', ''))) = 'sports massage'
+            where lower(trim(coalesce(d ->> 'title', d ->> 'name', ''))) in ('sports massage', 'massage')
          )), false)
     into v_title, v_massage
     from public.track_athlete_workouts w

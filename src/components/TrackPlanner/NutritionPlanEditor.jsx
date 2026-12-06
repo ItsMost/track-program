@@ -4,7 +4,8 @@ import {
 } from 'lucide-react';
 import { supabase } from '../../supabaseClient';
 import {
-  emptyMeal, emptySupplement, MEAL_SLOTS, normalizePlan, NUTRITION_TABLE, planForSave, SUPPLEMENT_DAYS, totalMonthlyCost,
+  copyPlan, emptyMeal, emptySupplement, MEAL_SLOTS, normalizePlan, NUTRITION_TABLE, planForSave, SUPPLEMENT_DAYS, totalMonthlyCost,
+  unnamedSupplements,
 } from '../../data/nutritionPlan.js';
 
 // Coach editor for one athlete's Nutrition & Recovery plan
@@ -93,14 +94,17 @@ export default function NutritionPlanEditor({ athlete, athletes = [], onDirtyCha
     const row = (data || [])[0];
     if (!row) { setMessage({ kind: 'error', text: `${source.name} has no plan yet.` }); return; }
     if (!window.confirm(`Replace the form with ${source.name}'s plan? Nothing is saved until you click Save plan.`)) return;
-    const copied = normalizePlan(row);
-    // body weight belongs to this athlete, not the template
-    update((p) => ({ ...copied, body_weight_kg: p.body_weight_kg ?? athleteWeight }));
-    setMessage({ kind: 'ok', text: `Copied from ${source.name}. Review it, then click Save plan.` });
+    update((p) => copyPlan(row, { ...p, body_weight_kg: p.body_weight_kg ?? athleteWeight }));
+    setMessage({ kind: 'ok', text: `Copied from ${source.name} (without massage dates). Review it, then click Save plan.` });
     setCopyFrom('');
   };
 
   const handleSave = async () => {
+    const unnamed = unnamedSupplements(plan.supplements);
+    if (unnamed.length > 0) {
+      setMessage({ kind: 'error', text: `Not saved: add a name to supplement ${unnamed.join(', ')}, or remove it.` });
+      return;
+    }
     setSaving(true);
     setMessage(null);
     const clean = planForSave(plan);

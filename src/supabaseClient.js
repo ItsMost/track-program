@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
+import { isMassageDrill } from './data/nutritionPlan.js';
 import { INITIAL_ATHLETES, INITIAL_LIBRARY } from './data/constants.js';
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
@@ -359,7 +360,7 @@ const mockRpc = async (fn, args = {}) => {
     const todays = mockRead('track_athlete_workouts').filter((w) => w.athlete_id === athleteId && w.workout_date === today);
     const title = todays.map((w) => String(w.workout_title || '').trim()).filter(Boolean).join(' / ') || null;
     const hasMassage = todays.some((w) => Array.isArray(w.drills) &&
-      w.drills.some((d) => String(d?.title ?? d?.name ?? '').trim().toLowerCase() === 'sports massage'));
+      w.drills.some(isMassageDrill));
     const plan = row ? {
       body_weight_kg: row.body_weight_kg ?? null, targets: row.targets || {}, daily_schedule: row.daily_schedule || [],
       supplements: row.supplements || [], massage: row.massage || {}, sleep: row.sleep || {},

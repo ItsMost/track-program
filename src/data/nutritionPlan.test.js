@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
-  buildToday, emptyPlan, isHighDay, isPlanEmpty, mealSlot, normalizePlan, planForSave, totalMonthlyCost,
+  buildToday, copyPlan, emptyPlan, emptySupplement, isHighDay, isMassageDrill, isPlanEmpty, mealSlot, normalizePlan, planForSave,
+  totalMonthlyCost, unnamedSupplements,
 } from './nutritionPlan.js';
 
 const plan = normalizePlan({
@@ -101,5 +102,44 @@ describe('helpers', () => {
     expect(saved.supplements.map((s) => s.name)).toEqual(['Zinc']);
     expect(saved.massage.next_dates).toEqual(['2026-12-10', '2026-12-24']);
     expect(saved.sleep.rules).toEqual(['No screens']);
+  });
+});
+
+describe('copyPlan', () => {
+  it("copies the template but keeps this athlete's body weight and massage dates", () => {
+    const mine = normalizePlan({ body_weight_kg: 60, massage: { next_dates: ['2026-12-15'] } });
+    const copied = copyPlan(plan, mine);
+    expect(copied.supplements).toEqual(plan.supplements);
+    expect(copied.massage.frequency).toBe('every 2 weeks');
+    expect(copied.body_weight_kg).toBe(60);
+    expect(copied.massage.next_dates).toEqual(['2026-12-15']);
+  });
+
+  it('leaves the dates empty for an athlete without any', () => {
+    expect(copyPlan(plan, emptyPlan()).massage.next_dates).toEqual([]);
+    expect(copyPlan(plan, emptyPlan()).body_weight_kg).toBe(null);
+  });
+});
+
+describe('unnamedSupplements', () => {
+  it('finds filled-in supplements without a name and ignores blank ones', () => {
+    const list = [
+      { ...emptySupplement(), name: 'Creatine', dose: '5 g' },
+      { ...emptySupplement(), name: ' ', dose: '3 mg/kg' },
+      emptySupplement(),
+      { ...emptySupplement(), est_monthly_cost_egp: 200 },
+    ];
+    expect(unnamedSupplements(list)).toEqual([2, 4]);
+    expect(unnamedSupplements([])).toEqual([]);
+  });
+});
+
+describe('isMassageDrill', () => {
+  it('accepts "Sports Massage" and "Massage", any case', () => {
+    expect(isMassageDrill({ title: 'Sports Massage' })).toBe(true);
+    expect(isMassageDrill({ title: ' massage ' })).toBe(true);
+    expect(isMassageDrill({ name: 'Massage' })).toBe(true);
+    expect(isMassageDrill({ title: 'Massage gun warm-up' })).toBe(false);
+    expect(isMassageDrill(null)).toBe(false);
   });
 });
