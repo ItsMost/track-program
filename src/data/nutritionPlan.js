@@ -162,6 +162,39 @@ export function planForSave(plan) {
   };
 }
 
+/**
+ * Another athlete's plan as a starting point for this one. Body weight and
+ * massage dates are personal, so this athlete's own values are kept.
+ * @returns {NutritionPlan}
+ */
+export function copyPlan(source, current) {
+  const from = normalizePlan(source);
+  const own = normalizePlan(current);
+  return {
+    ...from,
+    body_weight_kg: own.body_weight_kg,
+    massage: { ...from.massage, next_dates: own.massage.next_dates },
+  };
+}
+
+/**
+ * Positions (1-based) of supplements that have details but no name. Saving
+ * would drop them, so the editor asks for a name first. Blank ones are ignored.
+ */
+export function unnamedSupplements(supplements) {
+  return normalizePlan({ supplements }).supplements.flatMap((s, i) => {
+    const filled = [s.dose, s.timing, s.purpose, s.evidence, s.notes].some((v) => v.trim())
+      || s.certified_required || s.est_monthly_cost_egp !== null;
+    return filled && !s.name.trim() ? [i + 1] : [];
+  });
+}
+
+/** Drill titled "Sports Massage" or "Massage". Keep in step with get_my_nutrition(). */
+export function isMassageDrill(drill) {
+  const d = obj(drill);
+  return ['sports massage', 'massage'].includes(str(d.title ?? d.name).trim().toLowerCase());
+}
+
 /** HIGH day = the workout title contains the word HIGH (any case). */
 export function isHighDay(workoutTitle) {
   return /\bhigh\b/i.test(str(workoutTitle));

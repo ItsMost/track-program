@@ -31,7 +31,9 @@ Planner → athlete menu → **View Athletic Metrics** → **Nutrition & Recover
 - **Training meal** on a meal marks it as the pre- or post-training meal
   (otherwise a label like "Pre-training snack" is recognised).
 - **Copy plan from another athlete** fills the form with that athlete's plan
-  (body weight stays this athlete's). Nothing is saved until **Save plan**.
+  (body weight and massage dates stay this athlete's). Nothing is saved until
+  **Save plan**.
+- A supplement with details but no name blocks saving until it is named or removed.
 - The estimated monthly supplement cost is the sum of each supplement's
   "Monthly cost (EGP)".
 
@@ -40,7 +42,7 @@ Planner → athlete menu → **View Athletic Metrics** → **Nutrition & Recover
   HIGH day: carbs use the HIGH g/kg, and the pre-/post-training meals,
   HIGH-only meals and HIGH-day supplements are highlighted. A
   **Sports massage today** reminder shows when today's workout has a drill
-  titled "Sports Massage" (or today is one of the planned massage dates).
+  titled "Sports Massage" or "Massage" (or today is one of the planned massage dates).
 - Below: schedule timeline, supplements, sleep, massage dates, coach notes.
 - No plan yet → "Your coach hasn't set up your nutrition plan yet."
 
