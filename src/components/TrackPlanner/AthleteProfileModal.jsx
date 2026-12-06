@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
   X,
   User,
@@ -10,12 +10,28 @@ import {
   Trash2,
   Gauge,
   ShieldCheck,
-  Sparkles
+  Sparkles,
+  Apple
 } from 'lucide-react';
 import { calculateNeuroMechanicalProfile } from '../../data/loadModel.js';
 import AthleteAccessCode from './AthleteAccessCode.jsx';
+import NutritionPlanEditor from './NutritionPlanEditor.jsx';
 
-export default function AthleteProfileModal({ athlete, onClose, onSave, onDelete }) {
+export default function AthleteProfileModal({ athlete, athletes = [], onClose, onSave, onDelete }) {
+  const [tab, setTab] = useState('profile');
+  const [nutritionDirty, setNutritionDirty] = useState(false);
+  const handleNutritionDirty = useCallback((d) => setNutritionDirty(d), []);
+  const confirmLeaveNutrition = () =>
+    !nutritionDirty || window.confirm('The nutrition plan has unsaved changes. Discard them?');
+  const handleClose = () => {
+    if (confirmLeaveNutrition()) onClose();
+  };
+  const switchTab = (next) => {
+    if (next === tab) return;
+    if (tab === 'nutrition' && !confirmLeaveNutrition()) return;
+    if (tab === 'nutrition') setNutritionDirty(false);
+    setTab(next);
+  };
   const [formData, setFormData] = useState({
     id: athlete.id,
     name: athlete.name || '',
@@ -86,13 +102,42 @@ export default function AthleteProfileModal({ athlete, onClose, onSave, onDelete
             </div>
           </div>
           <button
-            onClick={onClose}
+            type="button"
+            onClick={handleClose}
+            aria-label="Close"
             className="p-1.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-500 hover:text-slate-800 dark:hover:text-white rounded-full transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
+        {/* Tabs */}
+        <div role="tablist" aria-label="Athlete sections" className="flex gap-1 px-5 pt-3 border-b border-slate-100 dark:border-slate-700">
+          {[
+            { id: 'profile', label: 'Profile', icon: User },
+            { id: 'nutrition', label: 'Nutrition & Recovery', icon: Apple },
+          ].map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={tab === id}
+              onClick={() => switchTab(id)}
+              className={`px-3 py-2 -mb-px border-b-2 text-xs font-bold flex items-center gap-1.5 transition-colors ${
+                tab === id
+                  ? 'border-orange-500 text-orange-600 dark:text-orange-400'
+                  : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" /> {label}
+            </button>
+          ))}
+        </div>
+
+        {tab === 'nutrition' ? (
+          <NutritionPlanEditor key={athlete.id} athlete={athlete} athletes={athletes} onDirtyChange={handleNutritionDirty} />
+        ) : (
+        <>
         {/* Dynamic Neuro-Mechanical Profile Badge */}
         {neuroProfile && (
           <div className="mx-6 mt-4 p-4 rounded-2xl bg-gradient-to-r from-slate-900 to-slate-800 text-white border border-slate-700/80 shadow-lg">
@@ -579,7 +624,7 @@ export default function AthleteProfileModal({ athlete, onClose, onSave, onDelete
             <div className="flex gap-2">
               <button
                 type="button"
-                onClick={onClose}
+                onClick={handleClose}
                 className="px-4 py-2 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 font-bold text-sm"
               >
                 Cancel
@@ -594,6 +639,8 @@ export default function AthleteProfileModal({ athlete, onClose, onSave, onDelete
             
           </div>
         </form>
+        </>
+        )}
       </div>
     </div>
   );

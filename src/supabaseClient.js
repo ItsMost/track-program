@@ -281,7 +281,7 @@ const mockRpc = async (fn, args = {}) => {
   }
 
   const athleteId = mockResolve(args.p_code);
-  if (['get_my_profile', 'get_my_week', 'submit_checkin', 'get_my_checkins', 'get_my_history'].includes(fn)) {
+  if (['get_my_profile', 'get_my_week', 'submit_checkin', 'get_my_checkins', 'get_my_history', 'get_my_nutrition'].includes(fn)) {
     await new Promise((r) => setTimeout(r, athleteId ? 150 : 1000));
     if (!athleteId) return fail('invalid_code');
   }
@@ -353,6 +353,19 @@ const mockRpc = async (fn, args = {}) => {
         fly_30m: a.fly_30m ?? null, broad_jump: a.broad_jump ?? a.standing_long_jump ?? null,
       },
     });
+  }
+  if (fn === 'get_my_nutrition') {
+    const row = mockRead('track_athlete_nutrition_plans').find((r) => r.athlete_id === athleteId);
+    const todays = mockRead('track_athlete_workouts').filter((w) => w.athlete_id === athleteId && w.workout_date === today);
+    const title = todays.map((w) => String(w.workout_title || '').trim()).filter(Boolean).join(' / ') || null;
+    const hasMassage = todays.some((w) => Array.isArray(w.drills) &&
+      w.drills.some((d) => String(d?.title ?? d?.name ?? '').trim().toLowerCase() === 'sports massage'));
+    const plan = row ? {
+      body_weight_kg: row.body_weight_kg ?? null, targets: row.targets || {}, daily_schedule: row.daily_schedule || [],
+      supplements: row.supplements || [], massage: row.massage || {}, sleep: row.sleep || {},
+      notes: row.notes ?? null, updated_at: row.updated_at ?? null,
+    } : null;
+    return ok({ today, today_workout_title: title, today_has_massage: hasMassage, plan });
   }
   return { data: null, error: { message: `Unknown function ${fn}` } };
 };

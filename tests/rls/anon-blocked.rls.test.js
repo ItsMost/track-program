@@ -24,7 +24,7 @@ const anon = createClient(env.VITE_SUPABASE_URL || 'http://invalid', env.VITE_SU
   auth: { persistSession: false, autoRefreshToken: false },
 });
 
-const TABLES = ['track_athletes', 'track_athlete_workouts', 'track_library_drills', 'track_week_templates', 'track_macro_programs', 'track_workouts', 'track_coaches', 'track_readiness', 'track_athlete_codes', 'track_code_attempts', 'track_readiness_overrides'];
+const TABLES = ['track_athletes', 'track_athlete_workouts', 'track_library_drills', 'track_week_templates', 'track_macro_programs', 'track_workouts', 'track_coaches', 'track_readiness', 'track_athlete_codes', 'track_code_attempts', 'track_readiness_overrides', 'track_athlete_nutrition_plans'];
 const IMPOSSIBLE_ID = '__rls_probe_does_not_exist__';
 // An id that cannot exist, in each table's id type (text / bigint / uuid).
 const PROBE = {
@@ -35,6 +35,7 @@ const PROBE = {
   track_athlete_codes: ['athlete_id', IMPOSSIBLE_ID],
   track_code_attempts: ['id', -1],
   track_readiness_overrides: ['athlete_id', IMPOSSIBLE_ID],
+  track_athlete_nutrition_plans: ['athlete_id', IMPOSSIBLE_ID],
 };
 const probe = (table) => PROBE[table] || ['id', IMPOSSIBLE_ID];
 const denied = (error) => !!error && (error.code === '42501' || /permission denied/i.test(error.message || ''));
@@ -50,7 +51,7 @@ describe.skipIf(!LIVE)('anon / publishable key is blocked on track_* tables', ()
     });
 
     it(`${table}: UPDATE is denied`, async () => {
-      const { error } = await anon.from(table).update(table === 'track_code_attempts' ? { attempted_at: new Date().toISOString() } : { created_at: new Date().toISOString() }).eq(...probe(table));
+      const { error } = await anon.from(table).update(table === 'track_code_attempts' ? { attempted_at: new Date().toISOString() } : table === 'track_athlete_nutrition_plans' ? { updated_at: new Date().toISOString() } : { created_at: new Date().toISOString() }).eq(...probe(table));
       expect(denied(error), `got ${error?.code} ${error?.message}`).toBe(true);
     });
 
@@ -66,6 +67,11 @@ describe.skipIf(!LIVE)('anon / publishable key is blocked on track_* tables', ()
       workout_date: '1900-01-01',
       drills: [],
     });
+    expect(denied(error), `got ${error?.code} ${error?.message}`).toBe(true);
+  });
+
+  it('track_athlete_nutrition_plans: INSERT is denied', async () => {
+    const { error } = await anon.from('track_athlete_nutrition_plans').insert({ athlete_id: IMPOSSIBLE_ID });
     expect(denied(error), `got ${error?.code} ${error?.message}`).toBe(true);
   });
 
