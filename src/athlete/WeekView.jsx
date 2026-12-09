@@ -17,6 +17,9 @@ const prescription = (d) => {
   let text = parts.join(' × ');
   if (dist) text += `${text ? ' × ' : ''}${dist} m`;
   else if (unit === 'meters' && reps && !dist) text += ' m';
+  // Sub-max build-up meters (flys, in-and-outs): "4 × 30 m (+30 m build)".
+  const buildUp = parseFloat(d.buildUp);
+  if (dist && buildUp > 0 && (!unit || unit === 'meters')) text += ` (+${buildUp} m build)`;
   return text;
 };
 

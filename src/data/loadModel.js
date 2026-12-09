@@ -74,6 +74,29 @@ export const calculateRunningLoad = (type, totalMeters, intensityPct) => {
   return meters * Math.pow(pct / 100, 2) * multiplier;
 };
 
+// ============================================================================
+// Build-up meters (flys, in-and-outs)
+// `buildUp` = sub-max meters per rep run before / between the timed part, e.g.
+// "30m build + 30m fly" -> distance 30, buildUp 30. Build-up meters count in
+// total volume and load, but always at a sub-max intensity (the 85-95% band,
+// 90%), never above the drill's own %, and never in max-velocity / accel meters.
+// Their CNS cost per meter is the accel one (1.5), not max velocity (2.6).
+// Missing or empty buildUp = 0, so old drills behave exactly as before.
+// ============================================================================
+export const BUILD_UP_PCT = 90;
+
+export const getBuildUpMeters = (drill) => {
+  const unit = drill?.unit;
+  if (unit && unit !== 'meters') return 0;
+  const v = parseCount(drill?.buildUp);
+  return v > 0 ? v : 0;
+};
+
+export const getBuildUpIntensity = (intensityPct) => {
+  const pct = parseFloat(intensityPct) || 0;
+  return pct > 0 ? Math.min(pct, BUILD_UP_PCT) : 0;
+};
+
 export const isRunningCategory = (baseCategory) =>
   ['speed', 'tempo', 'endurance', 'anaerobic'].includes(baseCategory);
 
@@ -420,6 +443,7 @@ export const calculateSessionBiometrics = (drills = [], athlete = null) => {
   let speedEnduranceMeters = 0;
   let tempoMeters = 0;
   let totalSprintMeters = 0;
+  let buildUpMeters = 0; // sub-max, already included in totalSprintMeters / tempoMeters
 
   let fastSscContacts = 0;
   let slowSscContacts = 0;
@@ -494,6 +518,27 @@ export const calculateSessionBiometrics = (drills = [], athlete = null) => {
         : drillLoad * profile.cnsShare;
       mechanicalLoadSum += drillLoad * (1 - profile.cnsShare) * 0.7;
       metabolicLoadSum += drillLoad * (1 - profile.cnsShare) * 0.3;
+
+      // Build-up meters: same formulas, sub-max intensity, kept out of the
+      // accel / max-velocity / speed-endurance buckets.
+      const buildUpVolume = approachRun ? 0 : s * r * getBuildUpMeters(drill);
+      if (buildUpVolume > 0) {
+        buildUpMeters += buildUpVolume;
+        if (sprintCategory === 'tempo') tempoMeters += buildUpVolume;
+        else totalSprintMeters += buildUpVolume;
+
+        const buIntensity = getBuildUpIntensity(intensity);
+        const buProfile = getRunningLoadProfile(type, buIntensity);
+        const buLoad = buildUpVolume * Math.pow(buIntensity / 100, 2) * buProfile.multiplier;
+        trackLoad += buLoad;
+        // A build-up is an acceleration into the timed part: sprint drills
+        // charge it at the accel CNS cost per meter, never the max-velocity one.
+        cnsLoadSum += cnsPerMeter !== null
+          ? buildUpVolume * Math.pow(buIntensity / 100, 2) * Math.min(cnsPerMeter, SPRINT_CNS_PER_METER.accel)
+          : buLoad * buProfile.cnsShare;
+        mechanicalLoadSum += buLoad * (1 - buProfile.cnsShare) * 0.7;
+        metabolicLoadSum += buLoad * (1 - buProfile.cnsShare) * 0.3;
+      }
     }
     // 2. Plyometrics & jumps: contacts-based
     else if (isPlyo || isJump) {
@@ -573,6 +618,7 @@ export const calculateSessionBiometrics = (drills = [], athlete = null) => {
     speedEnduranceMeters,
     tempoMeters,
     totalSprintMeters,
+    buildUpMeters,
     accelAlert,
     maxVelAlert,
     // Plyometrics
