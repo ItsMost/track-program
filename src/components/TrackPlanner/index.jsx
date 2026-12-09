@@ -51,7 +51,7 @@ import TodayPage, { ColorChip } from '../Readiness/TodayPage.jsx';
 import { fetchReadiness, fetchOverrides, readinessFor, weeklySrpe, markCommentSeen, isoAdd } from '../Readiness/coachReadiness.js';
 import { INITIAL_ATHLETES, INITIAL_LIBRARY, DEFAULT_800M_PROGRAM, DEFAULT_6WEEK_800M_PROGRAM, DEFAULT_LONG_JUMP_PROGRAM, DEFAULT_TRIPLE_JUMP_PROGRAM } from '../../data/constants.js';
 import { supabase, isRealSupabase } from '../../supabaseClient.js';
-import { getRunningLoadProfile, calculateSessionBiometrics, checkHighLowCNSPattern, isCoreOrAccessory, getWeekLoadStatus, calculateWeekLoad } from '../../data/loadModel.js';
+import { getRunningLoadProfile, calculateSessionBiometrics, checkHighLowCNSPattern, isCoreOrAccessory, getWeekLoadStatus, calculateWeekLoad, getBuildUpMeters } from '../../data/loadModel.js';
 
 // 1. Updated Track & Field Specific Categories
 const EXERCISE_CATEGORIES = {
@@ -1166,6 +1166,7 @@ export default function TrackFieldPlanner() {
       maxVelMeters: bio.maxVelMeters || 0,
       speedEnduranceMeters: bio.speedEnduranceMeters || 0,
       tempoMeters: bio.tempoMeters || 0,
+      buildUpMeters: bio.buildUpMeters || 0,
       accelAlert: bio.accelAlert || false,
       maxVelAlert: bio.maxVelAlert || false,
       totalContacts: bio.totalContacts || 0,
@@ -3437,6 +3438,33 @@ export default function TrackFieldPlanner() {
                         className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 dark:text-white font-medium text-sm outline-none focus:ring-2 focus:ring-blue-500"
                       />
                     </div>
+                    {(!dayDrillModal.drill.unit || dayDrillModal.drill.unit === 'meters') && (
+                      <div className="flex-1">
+                        <label
+                          className="block text-xs font-bold text-slate-500 mb-1.5 uppercase"
+                          title="Sub-max meters per rep before / between the timed part (fly build-up, in-and-out float). Counted in total meters at ~90%, never as max-speed meters."
+                        >
+                          Build-up (m)
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          inputMode="numeric"
+                          value={dayDrillModal.drill.buildUp ?? ''}
+                          onChange={(e) =>
+                            setDayDrillModal({
+                              ...dayDrillModal,
+                              drill: {
+                                ...dayDrillModal.drill,
+                                buildUp: e.target.value === '' ? '' : Math.max(0, parseFloat(e.target.value) || 0),
+                              },
+                            })
+                          }
+                          placeholder="e.g. 30"
+                          className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 dark:text-white font-medium text-sm outline-none focus:ring-2 focus:ring-blue-500"
+                        />
+                      </div>
+                    )}
                   </>
                 )}
 
@@ -4663,7 +4691,7 @@ export default function TrackFieldPlanner() {
                               ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/30'
                               : 'bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 border-cyan-500/30'
                           }`}
-                          title={`Sprint Volume: ${dayStats.totalMeters}m (Accel: ${dayStats.accelMeters || 0}m, MaxVel: ${dayStats.maxVelMeters || 0}m, SpeedEnd: ${dayStats.speedEnduranceMeters || 0}m, Tempo: ${dayStats.tempoMeters || 0}m)${dayStats.accelAlert ? ' | ⚠️ Accel >300m cap exceeded!' : ''}${dayStats.maxVelAlert ? ' | ⚠️ MaxVel >150m cap exceeded!' : ''}`}
+                          title={`Sprint Volume: ${dayStats.totalMeters}m (Accel: ${dayStats.accelMeters || 0}m, MaxVel: ${dayStats.maxVelMeters || 0}m, SpeedEnd: ${dayStats.speedEnduranceMeters || 0}m, Tempo: ${dayStats.tempoMeters || 0}m${dayStats.buildUpMeters ? `, Build-up (sub-max): ${dayStats.buildUpMeters}m` : ''})${dayStats.accelAlert ? ' | ⚠️ Accel >300m cap exceeded!' : ''}${dayStats.maxVelAlert ? ' | ⚠️ MaxVel >150m cap exceeded!' : ''}`}
                         >
                           {dayStats.totalMeters} m
                           {(dayStats.accelAlert || dayStats.maxVelAlert) && (
@@ -5171,7 +5199,7 @@ export default function TrackFieldPlanner() {
                   )}
                   {drill.distance && isSpeed && (
                     <span style={{ fontSize: '8px', fontWeight: 'bold', color: '#334155', backgroundColor: '#e2e8f0', padding: '1px 5px', borderRadius: '4px' }}>
-                      {drill.distance}m
+                      {drill.distance}m{getBuildUpMeters(drill) > 0 ? ` (+${getBuildUpMeters(drill)}m build)` : ''}
                     </span>
                   )}
                   {drill.percentage && (

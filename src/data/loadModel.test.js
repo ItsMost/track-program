@@ -215,3 +215,49 @@ describe('week label (acute:chronic)', () => {
     expect(getWeekLoadStatus(1600, hist).isWarning).toBe(true);
   });
 });
+
+describe('build-up meters', () => {
+  const FLY = { title: 'Fly 30m (30m build)', type: 'speed_max_velocity', sets: '1', reps: '4', distance: '30', percentage: 100, unit: 'meters' };
+
+  it('changes nothing when buildUp is missing, empty or 0', () => {
+    const base = calculateSessionBiometrics([FLY]);
+    for (const buildUp of [undefined, '', null, 0, '0']) {
+      expect(calculateSessionBiometrics([{ ...FLY, buildUp }])).toEqual(base);
+    }
+  });
+
+  it('adds build-up to total meters but never to max-velocity meters', () => {
+    const base = calculateSessionBiometrics([FLY]);
+    const bu = calculateSessionBiometrics([{ ...FLY, buildUp: 30 }]);
+    expect(base.totalSprintMeters).toBe(120);
+    expect(bu.totalSprintMeters).toBe(240);
+    // the max-speed buckets keep only the timed 120 m
+    expect(bu.accelMeters + bu.maxVelMeters + bu.speedEnduranceMeters).toBe(120);
+    expect(bu.accelMeters).toBe(base.accelMeters);
+    expect(bu.maxVelMeters).toBe(base.maxVelMeters);
+    expect(bu.buildUpMeters).toBe(120);
+  });
+
+  it('loads build-up at 90%, below the same meters at max', () => {
+    const base = calculateSessionBiometrics([FLY]);
+    const bu = calculateSessionBiometrics([{ ...FLY, buildUp: 30 }]);
+    // 120 m @100% vs +120 m @90% -> build-up adds 0.81x the main part
+    const exact = (d) => {
+      const s = 4 * 30 * 2.0; // meters x multiplier at 100%
+      return s + (d ? 4 * 30 * 0.81 * 2.0 : 0);
+    };
+    expect(base.trackLoad).toBe(Math.round(exact(false)));
+    expect(bu.trackLoad).toBe(Math.round(exact(true)));
+  });
+
+  it('never loads build-up above the drill own %', () => {
+    const slow = { ...FLY, percentage: 80, buildUp: 30 };
+    const same = { ...FLY, percentage: 80, distance: '60' };
+    expect(calculateSessionBiometrics([slow]).trackLoad).toBe(calculateSessionBiometrics([same]).trackLoad);
+  });
+
+  it('ignores build-up on non-meter units', () => {
+    const plyo = { title: 'Pogo', type: 'plyo_fast_ssc', sets: '3', reps: '10', unit: 'contacts', buildUp: 30 };
+    expect(calculateSessionBiometrics([plyo])).toEqual(calculateSessionBiometrics([{ ...plyo, buildUp: undefined }]));
+  });
+});

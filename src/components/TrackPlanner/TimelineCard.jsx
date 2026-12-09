@@ -13,7 +13,7 @@ import {
   Target,
   Activity
 } from 'lucide-react';
-import { calculateRunningLoad, PACE_SEGMENTS, SEGMENT_STRUCTURE, isCoreOrAccessory } from '../../data/loadModel.js';
+import { calculateRunningLoad, getBuildUpMeters, getBuildUpIntensity, PACE_SEGMENTS, SEGMENT_STRUCTURE, isCoreOrAccessory } from '../../data/loadModel.js';
 import { resolveLiftMax } from '../../data/liftMapping';
 
 const CATEGORY_META = {
@@ -459,7 +459,8 @@ const TimelineCard = memo(function TimelineCard({
       if (drill.distance) {
         parts.push(`${drill.distance} m`);
       }
-      params.push(parts.join(' × '));
+      const buildUp = getBuildUpMeters(drill);
+      params.push(parts.join(' × ') + (buildUp > 0 ? ` (+${buildUp} m build)` : ''));
     } else {
       if (drill.sets) {
         if (drill.reps) {
@@ -628,8 +629,14 @@ const TimelineCard = memo(function TimelineCard({
             if (dist <= 0) return null;
             const setsMult = s > 0 ? s : 1;
             const repsMult = r > 0 ? r : 1;
-            const totalM = setsMult * repsMult * dist;
-            const estLoad = Math.round(calculateRunningLoad(drill.type, totalM, drill.percentage));
+            // Build-up meters add to volume but are loaded at a sub-max %.
+            const buildUpM = setsMult * repsMult * getBuildUpMeters(drill);
+            const mainM = setsMult * repsMult * dist;
+            const totalM = mainM + buildUpM;
+            const estLoad = Math.round(
+              calculateRunningLoad(drill.type, mainM, drill.percentage) +
+              calculateRunningLoad(drill.type, buildUpM, getBuildUpIntensity(drill.percentage))
+            );
             
             const isIntensive = drill.type === 'tempo_intensive';
             return (
@@ -639,7 +646,7 @@ const TimelineCard = memo(function TimelineCard({
                     ? 'text-cyan-700 dark:text-cyan-300 bg-cyan-500/10' 
                     : 'text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800'
                 }`}
-                title={`Total volume: ${totalM} m | Estimated load: ~${estLoad} AU`}
+                title={`Total volume: ${totalM} m${buildUpM > 0 ? ` (${mainM} m @${drill.percentage || '--'}% + ${buildUpM} m build-up, sub-max)` : ''} | Estimated load: ~${estLoad} AU`}
               >
                 <span>{totalM} m</span>
                 {estLoad > 0 && <span className="opacity-70 font-medium">{estLoad} AU</span>}
