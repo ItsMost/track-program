@@ -80,6 +80,7 @@ export const calculateRunningLoad = (type, totalMeters, intensityPct) => {
 // "30m build + 30m fly" -> distance 30, buildUp 30. Build-up meters count in
 // total volume and load, but always at a sub-max intensity (the 85-95% band,
 // 90%), never above the drill's own %, and never in max-velocity / accel meters.
+// Their CNS cost per meter is the accel one (1.5), not max velocity (2.6).
 // Missing or empty buildUp = 0, so old drills behave exactly as before.
 // ============================================================================
 export const BUILD_UP_PCT = 90;
@@ -530,8 +531,10 @@ export const calculateSessionBiometrics = (drills = [], athlete = null) => {
         const buProfile = getRunningLoadProfile(type, buIntensity);
         const buLoad = buildUpVolume * Math.pow(buIntensity / 100, 2) * buProfile.multiplier;
         trackLoad += buLoad;
+        // A build-up is an acceleration into the timed part: sprint drills
+        // charge it at the accel CNS cost per meter, never the max-velocity one.
         cnsLoadSum += cnsPerMeter !== null
-          ? buildUpVolume * Math.pow(buIntensity / 100, 2) * cnsPerMeter
+          ? buildUpVolume * Math.pow(buIntensity / 100, 2) * Math.min(cnsPerMeter, SPRINT_CNS_PER_METER.accel)
           : buLoad * buProfile.cnsShare;
         mechanicalLoadSum += buLoad * (1 - buProfile.cnsShare) * 0.7;
         metabolicLoadSum += buLoad * (1 - buProfile.cnsShare) * 0.3;

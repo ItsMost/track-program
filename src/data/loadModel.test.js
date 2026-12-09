@@ -250,6 +250,13 @@ describe('build-up meters', () => {
     expect(bu.trackLoad).toBe(Math.round(exact(true)));
   });
 
+  it('charges build-up CNS at the accel cost per meter, not max velocity', () => {
+    const base = calculateSessionBiometrics([FLY]);
+    const bu = calculateSessionBiometrics([{ ...FLY, buildUp: 30 }]);
+    expect(base.cnsLoad).toBe(Math.round(120 * 2.6)); // 120 m @100% max velocity
+    expect(bu.cnsLoad).toBe(Math.round(120 * 2.6 + 120 * 0.81 * 1.5)); // + 120 m @90% accel cost
+  });
+
   it('never loads build-up above the drill own %', () => {
     const slow = { ...FLY, percentage: 80, buildUp: 30 };
     const same = { ...FLY, percentage: 80, distance: '60' };
