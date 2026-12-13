@@ -48,7 +48,7 @@ import TimelineCard from './TimelineCard.jsx';
 import ExerciseLibrary from './ExerciseLibrary.jsx';
 import AthleteProfileModal from './AthleteProfileModal.jsx';
 import TodayPage, { ColorChip } from '../Readiness/TodayPage.jsx';
-import { fetchReadiness, fetchOverrides, readinessFor, weeklySrpe, markCommentSeen, isoAdd } from '../Readiness/coachReadiness.js';
+import { fetchReadiness, fetchOverrides, fetchDrillResults, readinessFor, weeklySrpe, markCommentSeen, isoAdd } from '../Readiness/coachReadiness.js';
 import { INITIAL_ATHLETES, INITIAL_LIBRARY, DEFAULT_800M_PROGRAM, DEFAULT_6WEEK_800M_PROGRAM, DEFAULT_LONG_JUMP_PROGRAM, DEFAULT_TRIPLE_JUMP_PROGRAM } from '../../data/constants.js';
 import { supabase, isRealSupabase } from '../../supabaseClient.js';
 import { getRunningLoadProfile, calculateSessionBiometrics, checkHighLowCNSPattern, isCoreOrAccessory, getWeekLoadStatus, calculateWeekLoad, getBuildUpMeters } from '../../data/loadModel.js';
@@ -269,6 +269,8 @@ export default function TrackFieldPlanner() {
   const [showToday, setShowToday] = useState(false);
   // Athlete check-ins for the visible week (+ earlier days for the baseline).
   const [weekReadiness, setWeekReadiness] = useState({ rows: [], overrides: [] });
+  // Results the athlete logged per drill in the portal, keyed "YYYY-MM-DD|drillId".
+  const [weekDrillResults, setWeekDrillResults] = useState({});
   const [showMobileTools, setShowMobileTools] = useState(false);
   const [saveBlockRangeModal, setSaveBlockRangeModal] = useState({
     isOpen: false,
@@ -897,6 +899,17 @@ export default function TrackFieldPlanner() {
       .catch(() => { /* readiness tables not set up yet: show nothing */ });
     return () => { cancelled = true; };
   }, [selectedAthleteId, weekStartDateStr, showToday]);
+
+  // Athlete-logged drill results for the visible week (read-only for the coach).
+  useEffect(() => {
+    let cancelled = false;
+    setWeekDrillResults({});
+    if (!selectedAthleteId) return undefined;
+    fetchDrillResults({ athleteId: selectedAthleteId, from: weekStartDateStr, to: isoAdd(weekStartDateStr, 6) })
+      .then((map) => { if (!cancelled) setWeekDrillResults(map); })
+      .catch(() => { /* results table not set up yet: show nothing */ });
+    return () => { cancelled = true; };
+  }, [selectedAthleteId, weekStartDateStr]);
 
   const handleMarkCommentSeen = async (rowId) => {
     try {
@@ -3668,6 +3681,35 @@ export default function TrackFieldPlanner() {
                 />
               </div>
 
+              {/* Actual result (coach's record of what was done) */}
+              <div>
+                <label className="block text-xs font-bold text-slate-500 mb-1.5 uppercase">
+                  Actual result
+                </label>
+                <textarea
+                  dir="auto"
+                  value={dayDrillModal.drill.actual || ''}
+                  onChange={(e) =>
+                    setDayDrillModal({
+                      ...dayDrillModal,
+                      drill: { ...dayDrillModal.drill, actual: e.target.value },
+                    })
+                  }
+                  placeholder="e.g., 3.17, 3.22 (hand); RPE 8. Write INVALID + reason if the test does not count."
+                  className="w-full px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 dark:text-white h-16 resize-none outline-none focus:ring-2 focus:ring-blue-500"
+                />
+                {(() => {
+                  const iso = dayDrillModal.day ? getDbDateStr(weekDatesFull[DAYS_OF_WEEK.indexOf(dayDrillModal.day)]) : null;
+                  const logged = iso && weekDrillResults[`${iso}|${dayDrillModal.drill.id}`];
+                  if (!logged) return null;
+                  return (
+                    <p dir="auto" className="mt-1.5 text-xs text-emerald-700 dark:text-emerald-400">
+                      Athlete logged: {logged.result || '—'}{logged.rpe != null ? ` · RPE ${logged.rpe}` : ''}
+                    </p>
+                  );
+                })()}
+              </div>
+
               {/* Super Set Toggle */}
               <div className="flex items-center gap-2 pt-1">
                 <input
@@ -4745,6 +4787,7 @@ export default function TrackFieldPlanner() {
                         key={drill.id}
                         drill={drill}
                         day={day}
+                        athleteResult={weekDrillResults[`${getDbDateStr(weekDatesFull[index])}|${drill.id}`]}
                         index={drillIndex}
                         isLast={drillIndex === dayDrills.length - 1}
                         isPreviewMode={isPreviewMode}

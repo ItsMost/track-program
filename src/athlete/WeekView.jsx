@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight, Loader2, Play } from 'lucide-react';
-import { getMyWeek } from './api';
+import { getMyDrillResults, getMyWeek } from './api';
+import DrillResult from './DrillResult.jsx';
 import { addDays, dayName, shortDate, weekDays } from './cairoDate';
 import { dayHasGym, parseRest, PROGRESS_MAX_AGE_MS } from './gymTimer';
 import { readProgress } from './sessionProgress';
@@ -51,6 +52,18 @@ export default function WeekView({ code, today, currentWeekStart, onStartSession
       .catch((e) => active && setState({ loading: false, error: e.message, workouts: [] }));
     return () => { active = false; };
   }, [code, weekStart]);
+
+  // Results this athlete logged per drill, keyed "YYYY-MM-DD|drillId".
+  const [results, setResults] = useState({});
+  useEffect(() => {
+    let active = true;
+    setResults({});
+    getMyDrillResults(code, weekStart, addDays(weekStart, 6))
+      .then((data) => active && setResults(Object.fromEntries((data.results || []).map((r) => [`${r.workout_date}|${r.drill_id}`, r]))))
+      .catch(() => { /* results not available yet: logging still works per drill */ });
+    return () => { active = false; };
+  }, [code, weekStart]);
+  const yesterday = addDays(today, -1);
 
   const isCurrent = weekStart >= currentWeekStart;
   const byDate = Object.fromEntries(state.workouts.map((w) => [w.workout_date, w]));
@@ -134,6 +147,20 @@ export default function WeekView({ code, today, currentWeekStart, onStartSession
                       {d.superSetNext && <span className="ml-1.5 px-1.5 rounded-md bg-indigo-500 text-white text-[11px] font-semibold">Superset</span>}
                     </p>
                     {d.details && <p dir="auto" className="mt-1 text-[12.5px] leading-relaxed text-slate-500 dark:text-slate-400">{d.details}</p>}
+                    <DrillResult
+                      key={`${iso}|${d.id}|${results[`${iso}|${d.id}`]?.updated_at || ''}`}
+                      code={code}
+                      date={iso}
+                      drill={d}
+                      saved={results[`${iso}|${d.id}`]}
+                      canLog={iso === today || iso === yesterday}
+                      onSaved={(drillId, r) => setResults((prev) => {
+                        const next = { ...prev };
+                        if (r) next[`${iso}|${drillId}`] = r;
+                        else delete next[`${iso}|${drillId}`];
+                        return next;
+                      })}
+                    />
                   </li>
                 ))}
               </ul>

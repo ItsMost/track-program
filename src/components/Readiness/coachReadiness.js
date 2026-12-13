@@ -27,6 +27,19 @@ export async function fetchOverrides({ from, to, athleteId } = {}) {
   return data || [];
 }
 
+// Per-drill results the athlete logged in the portal, keyed "YYYY-MM-DD|drillId".
+// A missing table (migration not run yet) returns an empty map.
+export async function fetchDrillResults({ from, to, athleteId }) {
+  const { data, error } = await supabase
+    .from('track_drill_results')
+    .select('workout_date, drill_id, result, rpe, updated_at')
+    .eq('athlete_id', athleteId)
+    .gte('workout_date', from)
+    .lte('workout_date', to);
+  if (error) throw error;
+  return Object.fromEntries((data || []).map((r) => [`${r.workout_date}|${r.drill_id}`, r]));
+}
+
 export async function saveOverride(athleteId, date, color, note) {
   const { error } = await supabase
     .from('track_readiness_overrides')

@@ -209,6 +209,7 @@ const getShortCategoryLabel = (type) => {
 const TimelineCard = memo(function TimelineCard({
   drill,
   day,
+  athleteResult,
   index,
   isLast,
   isPreviewMode,
@@ -771,6 +772,22 @@ const TimelineCard = memo(function TimelineCard({
             {drill.details}
           </p>
         ) : null}
+
+        {/* What was actually done: coach's record + what the athlete logged */}
+        {(drill.actual || athleteResult) && (
+          <div className="mt-1 space-y-0.5 text-[12px] leading-snug">
+            {drill.actual && (
+              <p dir="auto" className={`tl-num font-semibold ${/\binvalid\b/i.test(drill.actual) ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-700 dark:text-emerald-400'}`} title="Actual result (coach)">
+                ✓ {drill.actual}
+              </p>
+            )}
+            {athleteResult && (athleteResult.result || athleteResult.rpe != null) && (
+              <p dir="auto" className="tl-num text-teal-700 dark:text-teal-300" title={`Logged by the athlete${athleteResult.updated_at ? ` on ${new Date(athleteResult.updated_at).toLocaleString('en-GB')}` : ''}`}>
+                Athlete: {athleteResult.result || '—'}{athleteResult.rpe != null ? ` · RPE ${athleteResult.rpe}` : ''}
+              </p>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );
