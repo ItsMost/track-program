@@ -51,7 +51,7 @@ import TodayPage, { ColorChip } from '../Readiness/TodayPage.jsx';
 import { fetchReadiness, fetchOverrides, fetchDrillResults, readinessFor, weeklySrpe, markCommentSeen, isoAdd } from '../Readiness/coachReadiness.js';
 import { INITIAL_ATHLETES, INITIAL_LIBRARY, DEFAULT_800M_PROGRAM, DEFAULT_6WEEK_800M_PROGRAM, DEFAULT_LONG_JUMP_PROGRAM, DEFAULT_TRIPLE_JUMP_PROGRAM } from '../../data/constants.js';
 import { supabase, isRealSupabase } from '../../supabaseClient.js';
-import { getRunningLoadProfile, calculateSessionBiometrics, checkHighLowCNSPattern, isCoreOrAccessory, getWeekLoadStatus, calculateWeekLoad, getBuildUpMeters } from '../../data/loadModel.js';
+import { getRunningLoadProfile, calculateSessionBiometrics, checkHighLowCNSPattern, isCoreOrAccessory, getWeekLoadStatus, calculateWeekLoad, getBuildUpMeters, INTENSITY_BANDS, emptyMeterBands, addMeterBands, weightedMeters } from '../../data/loadModel.js';
 
 // 1. Updated Track & Field Specific Categories
 const EXERCISE_CATEGORIES = {
@@ -841,6 +841,8 @@ export default function TrackFieldPlanner() {
           let wGym = 0;
           let wMeters = 0;
           let wContacts = 0;
+          let wWeighted = 0;
+          let wHigh = 0;
           const wDaily = [];
 
           for (let d = 0; d < 7; d++) {
@@ -855,6 +857,8 @@ export default function TrackFieldPlanner() {
             wGym += stats.gymLoad;
             wMeters += stats.totalMeters;
             wContacts += stats.totalContacts;
+            wWeighted += stats.weightedMeters;
+            wHigh += stats.meterBands.ge95;
             wDaily.push({
               dateStr: dStr,
               dayName: DAYS_OF_WEEK[d],
@@ -870,6 +874,8 @@ export default function TrackFieldPlanner() {
             gym: wGym,
             meters: wMeters,
             contacts: wContacts,
+            weightedMeters: wWeighted,
+            highMeters: wHigh,
             daily: wDaily
           });
         }
@@ -1180,6 +1186,8 @@ export default function TrackFieldPlanner() {
       speedEnduranceMeters: bio.speedEnduranceMeters || 0,
       tempoMeters: bio.tempoMeters || 0,
       buildUpMeters: bio.buildUpMeters || 0,
+      meterBands: bio.meterBands || emptyMeterBands(),
+      weightedMeters: bio.weightedMeters || 0,
       accelAlert: bio.accelAlert || false,
       maxVelAlert: bio.maxVelAlert || false,
       totalContacts: bio.totalContacts || 0,
@@ -1205,10 +1213,12 @@ export default function TrackFieldPlanner() {
     let countIntDays = 0;
     let weekMeters = 0;
     let weekContacts = 0;
+    let weekBands = emptyMeterBands();
     const dailyData = [];
 
     DAYS_OF_WEEK.forEach((day) => {
       const stats = calculateDayVolume(schedule[day] || []);
+      weekBands = addMeterBands(weekBands, stats.meterBands);
       totalLoad += stats.totalVolumeScore;
       trackLoad += stats.trackLoad;
       gymLoad += stats.gymLoad;
@@ -1268,6 +1278,8 @@ export default function TrackFieldPlanner() {
       dailyData,
       weekMeters,
       weekContacts,
+      weekBands,
+      weekWeightedMeters: weightedMeters(weekBands),
       cnsPercentage,
       structuralPercentage,
       highLowWarning: highLowCheck.hasConsecutiveHighCNS ? highLowCheck.warning : null,
@@ -2899,6 +2911,51 @@ export default function TrackFieldPlanner() {
                 </div>
               </div>
 
+              {/* Running meters by intensity band */}
+              {(() => {
+                const bands = weeklyStats.weekBands || {};
+                const colors = { lt70: 'bg-sky-500', b70_85: 'bg-amber-400', b85_95: 'bg-orange-500', ge95: 'bg-rose-600', noPct: 'bg-slate-300 dark:bg-slate-600' };
+                const rows = [...INTENSITY_BANDS, { key: 'noPct', label: 'No %' }];
+                const total = rows.reduce((s, b) => s + (bands[b.key] || 0), 0);
+                if (total <= 0) return null;
+                return (
+                  <div className="p-4 bg-slate-50 dark:bg-slate-900 border border-slate-100 dark:border-slate-700/80 rounded-2xl space-y-3">
+                    <div className="flex justify-between items-baseline gap-2">
+                      <h4 className="text-xs font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
+                        Running meters by intensity
+                      </h4>
+                      <span
+                        className="tl-num text-[11px] font-semibold text-slate-500 dark:text-slate-400"
+                        title="Weighted meters = <70% x1 + 70-85% x2.3 + 85%+ x4.4 (cost per metre from sRPE in elite sprinters, IJSPP 2024). Use it to compare weeks, not as an absolute load."
+                      >
+                        Weighted <span className="text-slate-900 dark:text-slate-100">{weeklyStats.weekWeightedMeters}</span>
+                      </span>
+                    </div>
+                    <div className="flex w-full h-3 rounded-full overflow-hidden bg-slate-200 dark:bg-slate-800" role="img" aria-label="Running meters by intensity band">
+                      {rows.map((b) => (bands[b.key] || 0) > 0 && (
+                        <div key={b.key} className={colors[b.key]} style={{ width: `${(bands[b.key] / total) * 100}%` }} title={`${b.label}: ${bands[b.key]} m`} />
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-5 gap-2 text-center">
+                      {rows.map((b) => (
+                        <div key={b.key}>
+                          <div className="flex items-center justify-center gap-1 text-[10px] font-bold text-slate-500 dark:text-slate-400">
+                            <span className={`w-2 h-2 rounded-full ${colors[b.key]}`} />{b.label}
+                          </div>
+                          <p className="tl-num text-sm font-black text-slate-800 dark:text-slate-100">{bands[b.key] || 0} m</p>
+                          <p className="tl-num text-[10px] text-slate-400">{Math.round(((bands[b.key] || 0) / total) * 100)}%</p>
+                        </div>
+                      ))}
+                    </div>
+                    {(bands.noPct || 0) > 0 && (
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {bands.noPct} m have no % entered: they are not in any band or in the weighted meters. Add a % to those drills to count them.
+                      </p>
+                    )}
+                  </div>
+                );
+              })()}
+
               {/* Weekly Workload Curve Chart */}
               <div className="p-4 bg-slate-50 dark:bg-slate-900 border border-slate-100 dark:border-slate-700/80 rounded-2xl space-y-3">
                 <div className="flex justify-between items-center">
@@ -3124,6 +3181,8 @@ export default function TrackFieldPlanner() {
                             <div className="flex gap-2.5 text-[8px] font-bold text-slate-450 uppercase tracking-wider">
                               {w.load > 0 && <span className="tl-num">Track {w.track || 0} / Gym {w.gym || 0}</span>}
                               {w.meters > 0 && <span>🏃‍♂️ {w.meters}m</span>}
+                              {w.highMeters > 0 && <span className="tl-num text-rose-500" title="Running meters at 95% or more">≥95% {w.highMeters}m</span>}
+                              {w.weightedMeters > 0 && <span className="tl-num" title="Weighted meters: <70% x1, 70-85% x2.3, 85%+ x4.4 (track week-to-week change only)">WM {w.weightedMeters}</span>}
                               {w.contacts > 0 && <span>🦘 {w.contacts} contacts</span>}
                             </div>
                           </div>
@@ -4733,7 +4792,7 @@ export default function TrackFieldPlanner() {
                               ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/30'
                               : 'bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 border-cyan-500/30'
                           }`}
-                          title={`Sprint Volume: ${dayStats.totalMeters}m (Accel: ${dayStats.accelMeters || 0}m, MaxVel: ${dayStats.maxVelMeters || 0}m, SpeedEnd: ${dayStats.speedEnduranceMeters || 0}m, Tempo: ${dayStats.tempoMeters || 0}m${dayStats.buildUpMeters ? `, Build-up (sub-max): ${dayStats.buildUpMeters}m` : ''})${dayStats.accelAlert ? ' | ⚠️ Accel >300m cap exceeded!' : ''}${dayStats.maxVelAlert ? ' | ⚠️ MaxVel >150m cap exceeded!' : ''}`}
+                          title={`Sprint Volume: ${dayStats.totalMeters}m (Accel: ${dayStats.accelMeters || 0}m, MaxVel: ${dayStats.maxVelMeters || 0}m, SpeedEnd: ${dayStats.speedEnduranceMeters || 0}m, Tempo: ${dayStats.tempoMeters || 0}m${dayStats.buildUpMeters ? `, Build-up (sub-max): ${dayStats.buildUpMeters}m` : ''}) | By intensity: ${INTENSITY_BANDS.map((b) => `${b.label} ${dayStats.meterBands?.[b.key] || 0}m`).join(', ')}${dayStats.meterBands?.noPct ? `, no % ${dayStats.meterBands.noPct}m` : ''}${dayStats.accelAlert ? ' | ⚠️ Accel >300m cap exceeded!' : ''}${dayStats.maxVelAlert ? ' | ⚠️ MaxVel >150m cap exceeded!' : ''}`}
                         >
                           {dayStats.totalMeters} m
                           {(dayStats.accelAlert || dayStats.maxVelAlert) && (

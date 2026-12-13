@@ -97,6 +97,41 @@ export const getBuildUpIntensity = (intensityPct) => {
   return pct > 0 ? Math.min(pct, BUILD_UP_PCT) : 0;
 };
 
+// ============================================================================
+// Intensity bands for running meters (% of max speed entered on the drill):
+// <70, 70-85, 85-95, >=95 (>=95 = "High" in high-low). Meters of drills with
+// no % go to `noPct` and are not guessed. Build-up meters go in the band of
+// their own sub-max intensity (getBuildUpIntensity).
+// Weighted meters (cost per metre from sRPE in 18 elite sprinters, IJSPP 2024):
+// <70 x1, 70-85 x2.3, >=85 x4.4. Only for week-to-week change.
+// ============================================================================
+export const INTENSITY_BANDS = [
+  { key: 'lt70', label: '<70%', weight: 1 },
+  { key: 'b70_85', label: '70-85%', weight: 2.3 },
+  { key: 'b85_95', label: '85-95%', weight: 4.4 },
+  { key: 'ge95', label: '≥95%', weight: 4.4 },
+];
+
+export const emptyMeterBands = () => ({ lt70: 0, b70_85: 0, b85_95: 0, ge95: 0, noPct: 0 });
+
+export const getIntensityBand = (pct) => {
+  const p = parseFloat(pct) || 0;
+  if (p <= 0) return 'noPct';
+  if (p < 70) return 'lt70';
+  if (p < 85) return 'b70_85';
+  if (p < 95) return 'b85_95';
+  return 'ge95';
+};
+
+export const weightedMeters = (bands) =>
+  Math.round(INTENSITY_BANDS.reduce((sum, b) => sum + (bands?.[b.key] || 0) * b.weight, 0));
+
+export const addMeterBands = (a, b) => {
+  const out = emptyMeterBands();
+  Object.keys(out).forEach((k) => { out[k] = (a?.[k] || 0) + (b?.[k] || 0); });
+  return out;
+};
+
 export const isRunningCategory = (baseCategory) =>
   ['speed', 'tempo', 'endurance', 'anaerobic'].includes(baseCategory);
 
@@ -449,6 +484,7 @@ export const calculateSessionBiometrics = (drills = [], athlete = null) => {
   let tempoMeters = 0;
   let totalSprintMeters = 0;
   let buildUpMeters = 0; // sub-max, already included in totalSprintMeters / tempoMeters
+  const meterBands = emptyMeterBands(); // all running meters by % band
 
   let fastSscContacts = 0;
   let slowSscContacts = 0;
@@ -496,6 +532,9 @@ export const calculateSessionBiometrics = (drills = [], athlete = null) => {
       else if (drill.unit === 'meters') volumeMeters = s * r;
       else if (approachRun) volumeMeters = s * r * APPROACH_RUN_DEFAULT_M;
 
+      const enteredPct = getPercent(drill);
+      meterBands[getIntensityBand(enteredPct)] += volumeMeters;
+
       const sprintCategory = approachRun ? 'approach' : classifySprintDistance(drill);
       if (sprintCategory === 'accel') {
         accelMeters += volumeMeters;
@@ -529,6 +568,7 @@ export const calculateSessionBiometrics = (drills = [], athlete = null) => {
       const buildUpVolume = approachRun ? 0 : s * r * getBuildUpMeters(drill);
       if (buildUpVolume > 0) {
         buildUpMeters += buildUpVolume;
+        meterBands[getIntensityBand(getBuildUpIntensity(enteredPct))] += buildUpVolume;
         if (sprintCategory === 'tempo') tempoMeters += buildUpVolume;
         else totalSprintMeters += buildUpVolume;
 
@@ -624,6 +664,8 @@ export const calculateSessionBiometrics = (drills = [], athlete = null) => {
     tempoMeters,
     totalSprintMeters,
     buildUpMeters,
+    meterBands,
+    weightedMeters: weightedMeters(meterBands),
     accelAlert,
     maxVelAlert,
     // Plyometrics
