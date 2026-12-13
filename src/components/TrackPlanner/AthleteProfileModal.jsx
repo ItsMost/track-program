@@ -16,8 +16,9 @@ import {
 import { calculateNeuroMechanicalProfile } from '../../data/loadModel.js';
 import AthleteAccessCode from './AthleteAccessCode.jsx';
 import NutritionPlanEditor from './NutritionPlanEditor.jsx';
+import SpeedTestHistory from './SpeedTestHistory.jsx';
 
-export default function AthleteProfileModal({ athlete, athletes = [], onClose, onSave, onDelete }) {
+export default function AthleteProfileModal({ athlete, athletes = [], onClose, onSave, onDelete, onTestsChanged }) {
   const [tab, setTab] = useState('profile');
   const [nutritionDirty, setNutritionDirty] = useState(false);
   const handleNutritionDirty = useCallback((d) => setNutritionDirty(d), []);
@@ -590,6 +591,8 @@ export default function AthleteProfileModal({ athlete, athletes = [], onClose, o
                   </div>
                 </div>
               </div>
+
+              <SpeedTestHistory athleteId={athlete.id} onTestsChanged={onTestsChanged} />
 
             </div>
 
