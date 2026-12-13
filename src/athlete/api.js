@@ -7,6 +7,8 @@ const MESSAGES = {
   rate_limited: 'Too many wrong codes. Wait 15 minutes and try again.',
   date_not_allowed: 'You can only save a check-in for today or yesterday.',
   value_out_of_range: 'One of the values is out of range. Check the numbers and try again.',
+  result_date_not_allowed: 'You can only log results for today or yesterday.',
+  drill_not_found: 'This exercise was changed by your coach. Reload the week and try again.',
 };
 
 export class PortalError extends Error {
@@ -39,6 +41,17 @@ export const getMyWeek = (code, weekStart) => call('get_my_week', { p_code: code
 export const getMyHistory = (code, from) => call('get_my_history', { p_code: code, p_from: from });
 export const getMyNutrition = (code) => call('get_my_nutrition', { p_code: code });
 export const getMyCheckins = (code, from, to) => call('get_my_checkins', { p_code: code, p_from: from, p_to: to });
+
+export const getMyDrillResults = (code, from, to) => call('get_my_drill_results', { p_code: code, p_from: from, p_to: to });
+// Empty result and no RPE clears the entry.
+export const submitDrillResult = (code, date, drillId, result, rpe) =>
+  call('submit_drill_result', {
+    p_code: code,
+    p_date: date,
+    p_drill_id: drillId,
+    p_result: result || null,
+    p_rpe: rpe === '' || rpe === null || rpe === undefined ? null : Number(rpe),
+  });
 
 // Only fields that are set are sent; the server keeps the others.
 export const submitCheckin = (code, date, fields) => {
