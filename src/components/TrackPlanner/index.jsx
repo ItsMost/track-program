@@ -49,11 +49,12 @@ import ExerciseLibrary from './ExerciseLibrary.jsx';
 import AthleteProfileModal from './AthleteProfileModal.jsx';
 import { fetchAthleteTests } from './testsApi.js';
 import { paceSources } from '../../data/speedTests.js';
+import { checkSprintDay } from '../../data/dayChecks.js';
 import TodayPage, { ColorChip } from '../Readiness/TodayPage.jsx';
 import { fetchReadiness, fetchOverrides, fetchDrillResults, readinessFor, weeklySrpe, markCommentSeen, isoAdd } from '../Readiness/coachReadiness.js';
 import { INITIAL_ATHLETES, INITIAL_LIBRARY, DEFAULT_800M_PROGRAM, DEFAULT_6WEEK_800M_PROGRAM, DEFAULT_LONG_JUMP_PROGRAM, DEFAULT_TRIPLE_JUMP_PROGRAM } from '../../data/constants.js';
 import { supabase, isRealSupabase } from '../../supabaseClient.js';
-import { getRunningLoadProfile, calculateSessionBiometrics, checkHighLowCNSPattern, isCoreOrAccessory, getWeekLoadStatus, calculateWeekLoad, getBuildUpMeters, INTENSITY_BANDS, emptyMeterBands, addMeterBands, weightedMeters } from '../../data/loadModel.js';
+import { getRunningLoadProfile, calculateSessionBiometrics, checkHighLowCNSPattern, isCoreOrAccessory, getWeekLoadStatus, calculateWeekLoad, getBuildUpMeters, INTENSITY_BANDS, emptyMeterBands, addMeterBands, weightedMeters, classifyContactIntensity, CONTACT_BANDS } from '../../data/loadModel.js';
 
 // 1. Updated Track & Field Specific Categories
 const EXERCISE_CATEGORIES = {
@@ -1211,6 +1212,8 @@ export default function TrackFieldPlanner() {
       maxVelAlert: bio.maxVelAlert || false,
       totalContacts: bio.totalContacts || 0,
       fastSscContacts: bio.fastSscContacts || 0,
+      contactBands: bio.contactBands || { low: 0, med: 0, high: 0 },
+      fullApproachJumps: bio.fullApproachJumps || 0,
       slowSscContacts: bio.slowSscContacts || 0,
       plyoAlert: bio.plyoAlert || false,
       cnsLoad: bio.cnsLoad,
@@ -1233,11 +1236,15 @@ export default function TrackFieldPlanner() {
     let weekMeters = 0;
     let weekContacts = 0;
     let weekBands = emptyMeterBands();
+    const weekContactBands = { low: 0, med: 0, high: 0 };
+    let weekFullApproach = 0;
     const dailyData = [];
 
     DAYS_OF_WEEK.forEach((day) => {
       const stats = calculateDayVolume(schedule[day] || []);
       weekBands = addMeterBands(weekBands, stats.meterBands);
+      CONTACT_BANDS.forEach((b) => { weekContactBands[b.key] += stats.contactBands?.[b.key] || 0; });
+      weekFullApproach += stats.fullApproachJumps || 0;
       totalLoad += stats.totalVolumeScore;
       trackLoad += stats.trackLoad;
       gymLoad += stats.gymLoad;
@@ -1299,6 +1306,8 @@ export default function TrackFieldPlanner() {
       weekContacts,
       weekBands,
       weekWeightedMeters: weightedMeters(weekBands),
+      weekContactBands,
+      weekFullApproach,
       cnsPercentage,
       structuralPercentage,
       highLowWarning: highLowCheck.hasConsecutiveHighCNS ? highLowCheck.warning : null,
@@ -1320,10 +1329,12 @@ export default function TrackFieldPlanner() {
         stats,
         dayTotalCombined,
         dayCnsPct,
+        // Coach-only range check (never in preview, print, export or the athlete portal).
+        dayCheck: checkSprintDay(dayDrills, selectedAthlete, { isHighDay: stats.cnsLevel === 'High' }),
       };
     });
     return map;
-  }, [schedule, calculateDayVolume]);
+  }, [schedule, calculateDayVolume, selectedAthlete]);
 
   const handleSaveProgramBlock = async () => {
     if (!createProgramModal.name.trim()) return;
@@ -2160,10 +2171,36 @@ export default function TrackFieldPlanner() {
       broad_jump: updatedProfile.broadJump ? parseFloat(updatedProfile.broadJump) : (updatedProfile.standingLongJump ? parseFloat(updatedProfile.standingLongJump) : null),
       trap_bar_deadlift: updatedProfile.trapBarDeadlift ? parseFloat(updatedProfile.trapBarDeadlift) : null,
     };
+    const races = (updatedProfile.races || [])
+      .filter((r) => r && (r.date || r.name))
+      .map((r) => ({ date: r.date || null, name: (r.name || '').trim(), priority: ['A', 'B', 'C'].includes(r.priority) ? r.priority : 'B' }))
+      .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+    const coachingPayload = {
+      ...scientificPayload,
+      main_event: updatedProfile.main_event || null,
+      second_event: updatedProfile.second_event || null,
+      sex: updatedProfile.sex || null,
+      profile_type: updatedProfile.profile_type || 'unknown',
+      profile_type_date: updatedProfile.profile_type_date || null,
+      training_status: updatedProfile.training_status || 'normal',
+      status_note: updatedProfile.status_note?.trim() || null,
+      races,
+    };
+    updatedProfile = { ...updatedProfile, races };
     let { error } = await supabase
       .from('track_athletes')
-      .update(scientificPayload)
+      .update(coachingPayload)
       .eq('id', updatedProfile.id);
+    const coachingSaved = !error;
+    if (error) {
+      // Coaching-profile columns not added yet (migration 20261213170000): save the rest.
+      console.warn('Supabase update athlete error with coaching-profile columns, retrying without them:', error);
+      const res = await supabase
+        .from('track_athletes')
+        .update(scientificPayload)
+        .eq('id', updatedProfile.id);
+      error = res.error;
+    }
     if (error) {
       console.warn("Supabase update athlete error with scientific columns, retrying with speedPayload:", error);
       const res = await supabase
@@ -2193,7 +2230,7 @@ export default function TrackFieldPlanner() {
         (prev || []).map((a) => (a.id === updatedProfile.id ? updatedProfile : a))
       );
       setShowProfileModal(false);
-      handleToast('Profile updated');
+      handleToast(coachingSaved ? 'Profile updated' : 'Profile updated, but event / status / races need the database update first');
     }
   };
   const handleDeleteLibraryDrill = async (id) => {
@@ -2976,6 +3013,32 @@ export default function TrackFieldPlanner() {
                 );
               })()}
 
+              {/* Plyo contacts by intensity + full-approach take-offs */}
+              {(CONTACT_BANDS.some((b) => (weeklyStats.weekContactBands?.[b.key] || 0) > 0) || weeklyStats.weekFullApproach > 0) && (
+                <div className="p-4 bg-slate-50 dark:bg-slate-900 border border-slate-100 dark:border-slate-700/80 rounded-2xl space-y-3">
+                  <div className="flex justify-between items-baseline gap-2">
+                    <h4 className="text-xs font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
+                      Contacts by intensity
+                    </h4>
+                    <span className="text-[10px] text-slate-400" title="A pogo and a depth jump are not the same stress, so the bands are not added into one number.">
+                      Not summed into one number
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-4 gap-2 text-center">
+                    {[
+                      ...CONTACT_BANDS.map((b) => ({ key: b.key, label: b.label, value: weeklyStats.weekContactBands?.[b.key] || 0, unit: 'contacts' })),
+                      { key: 'full', label: 'Full approach', value: weeklyStats.weekFullApproach || 0, unit: 'jumps' },
+                    ].map((b) => (
+                      <div key={b.key} className="p-2 rounded-xl bg-white dark:bg-slate-950 border border-slate-100 dark:border-slate-800">
+                        <p className="text-[10px] font-bold text-slate-500 dark:text-slate-400">{b.label}</p>
+                        <p className={`tl-num text-lg font-black ${b.key === 'high' || b.key === 'full' ? 'text-rose-600 dark:text-rose-400' : 'text-slate-800 dark:text-slate-100'}`}>{b.value}</p>
+                        <p className="text-[10px] text-slate-400">{b.unit}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* Weekly Workload Curve Chart */}
               <div className="p-4 bg-slate-50 dark:bg-slate-900 border border-slate-100 dark:border-slate-700/80 rounded-2xl space-y-3">
                 <div className="flex justify-between items-center">
@@ -3559,6 +3622,39 @@ export default function TrackFieldPlanner() {
                     )}
                   </>
                 )}
+
+                {(() => {
+                  const t = (dayDrillModal.drill.type || '').toLowerCase();
+                  const isContactDrill = t.startsWith('plyo') || t.includes('jump') || dayDrillModal.drill.unit === 'contacts';
+                  if (!isContactDrill) return null;
+                  const auto = classifyContactIntensity({ ...dayDrillModal.drill, contactIntensity: '' });
+                  const autoLabel = { low: 'Low', med: 'Med', high: 'High', full: 'Full-approach take-off' }[auto];
+                  return (
+                    <div className="flex-1 min-w-[150px]">
+                      <label
+                        className="block text-xs font-bold text-slate-500 mb-1.5 uppercase"
+                        title="Low: pogos, ankle hops. Med: bounding, hurdle hops, broad / CMJ jumps. High: depth / drop jumps, single-leg bounds and hops, take-offs. Full-approach jumps are counted on their own."
+                      >
+                        Contact intensity
+                      </label>
+                      <select
+                        value={dayDrillModal.drill.contactIntensity || ''}
+                        onChange={(e) =>
+                          setDayDrillModal({
+                            ...dayDrillModal,
+                            drill: { ...dayDrillModal.drill, contactIntensity: e.target.value },
+                          })
+                        }
+                        className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 dark:text-white font-medium text-sm outline-none focus:ring-2 focus:ring-blue-500"
+                      >
+                        <option value="">Auto ({autoLabel})</option>
+                        <option value="low">Low</option>
+                        <option value="med">Med</option>
+                        <option value="high">High</option>
+                      </select>
+                    </div>
+                  );
+                })()}
 
                 {isDurationForm(dayDrillModal.drill.type) && (
                   <div className="flex-1">
@@ -4668,7 +4764,7 @@ export default function TrackFieldPlanner() {
                 { day: 'numeric', month: 'short' }
               );
               const dayDrills = schedule[day] || [];
-              const { stats: dayStats, dayTotalCombined, dayCnsPct } = dayStatsMap[day];
+              const { stats: dayStats, dayTotalCombined, dayCnsPct, dayCheck } = dayStatsMap[day];
 
               const isDayVisibleOnMobile = activeMobileDay === day;
               const displayClass = isMobileView
@@ -4807,17 +4903,33 @@ export default function TrackFieldPlanner() {
                       {/* Sprint Volume Pill */}
                       {(dayStats.totalMeters || 0) > 0 && (
                         <span
-                          className={`px-1.5 py-0.5 rounded-md font-semibold flex items-center gap-1 border ${
-                            dayStats.accelAlert || dayStats.maxVelAlert
-                              ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/30'
-                              : 'bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 border-cyan-500/30'
-                          }`}
-                          title={`Sprint Volume: ${dayStats.totalMeters}m (Accel: ${dayStats.accelMeters || 0}m, MaxVel: ${dayStats.maxVelMeters || 0}m, SpeedEnd: ${dayStats.speedEnduranceMeters || 0}m, Tempo: ${dayStats.tempoMeters || 0}m${dayStats.buildUpMeters ? `, Build-up (sub-max): ${dayStats.buildUpMeters}m` : ''}) | By intensity: ${INTENSITY_BANDS.map((b) => `${b.label} ${dayStats.meterBands?.[b.key] || 0}m`).join(', ')}${dayStats.meterBands?.noPct ? `, no % ${dayStats.meterBands.noPct}m` : ''}${dayStats.accelAlert ? ' | ⚠️ Accel >300m cap exceeded!' : ''}${dayStats.maxVelAlert ? ' | ⚠️ MaxVel >150m cap exceeded!' : ''}`}
+                          className="px-1.5 py-0.5 rounded-md font-semibold flex items-center gap-1 border bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 border-cyan-500/30"
+                          title={`Sprint Volume: ${dayStats.totalMeters}m (Accel: ${dayStats.accelMeters || 0}m, MaxVel: ${dayStats.maxVelMeters || 0}m, SpeedEnd: ${dayStats.speedEnduranceMeters || 0}m, Tempo: ${dayStats.tempoMeters || 0}m${dayStats.buildUpMeters ? `, Build-up (sub-max): ${dayStats.buildUpMeters}m` : ''}) | By intensity: ${INTENSITY_BANDS.map((b) => `${b.label} ${dayStats.meterBands?.[b.key] || 0}m`).join(', ')}${dayStats.meterBands?.noPct ? `, no % ${dayStats.meterBands.noPct}m` : ''}`}
                         >
                           {dayStats.totalMeters} m
-                          {(dayStats.accelAlert || dayStats.maxVelAlert) && (
-                            <span className="text-rose-600 font-bold">over cap</span>
-                          )}
+                        </span>
+                      )}
+
+                      {/* Coach-only sprint-day range check (hidden in preview mode and print) */}
+                      {!isPreviewMode && dayCheck && dayCheck.issues.map((issue, i) => (
+                        <span
+                          key={`check-${i}`}
+                          className={`print:hidden px-1.5 py-0.5 rounded-md font-semibold flex items-center gap-1 border ${
+                            issue.level === 'over'
+                              ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/30'
+                              : 'bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/30'
+                          }`}
+                          title={`Coach check (not shown to the athlete): ${issue.text} Fast meters by method: accel ${dayCheck.meters.accel} m, max velocity ${dayCheck.meters.maxVel} m, special endurance ${dayCheck.meters.sse} m, speed endurance ${dayCheck.meters.se} m. Build-ups are not counted.`}
+                        >
+                          {issue.level === 'over' ? '▲' : '▼'} {issue.short}
+                        </span>
+                      ))}
+                      {!isPreviewMode && dayCheck && dayCheck.issues.length === 0 && dayCheck.checks.length > 0 && (
+                        <span
+                          className="print:hidden px-1.5 py-0.5 rounded-md font-medium flex items-center gap-1 border bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/30"
+                          title={`Coach check (not shown to the athlete): ${dayCheck.checks.map((c) => `${c.label} ${c.meters} m (range ${c.min}-${c.max} m)`).join('; ')}`}
+                        >
+                          ✓ in range
                         </span>
                       )}
 
@@ -4829,9 +4941,15 @@ export default function TrackFieldPlanner() {
                               ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/30'
                               : 'bg-purple-500/10 text-purple-600 dark:text-purple-400 border-purple-500/30'
                           }`}
-                          title={`Ground Contacts: ${dayStats.totalContacts} (Fast SSC: ${dayStats.fastSscContacts || 0}, Slow SSC: ${dayStats.slowSscContacts || 0})${dayStats.plyoAlert ? ' | ⚠️ Safe session limit (>80 Fast or >100 Total)!' : ''}`}
+                          title={`Ground Contacts: ${dayStats.totalContacts} | By intensity: ${CONTACT_BANDS.map((b) => `${b.label} ${dayStats.contactBands?.[b.key] || 0}`).join(', ')}${dayStats.fullApproachJumps ? `, full-approach jumps ${dayStats.fullApproachJumps}` : ''} | Fast SSC: ${dayStats.fastSscContacts || 0}, Slow SSC: ${dayStats.slowSscContacts || 0}${dayStats.plyoAlert ? ' | ⚠️ Safe session limit (>80 Fast or >100 Total)!' : ''}`}
                         >
                           {dayStats.totalContacts} contacts
+                          {(dayStats.contactBands?.high || 0) > 0 && (
+                            <span className="font-medium opacity-80">· {dayStats.contactBands.high} high</span>
+                          )}
+                          {dayStats.fullApproachJumps > 0 && (
+                            <span className="font-medium opacity-80" title="Full-approach take-offs (counted on their own)">· {dayStats.fullApproachJumps} full app.</span>
+                          )}
                           {dayStats.plyoAlert && (
                             <span className="text-rose-600 font-bold">over cap</span>
                           )}

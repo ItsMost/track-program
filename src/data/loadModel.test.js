@@ -11,6 +11,8 @@ import {
   weightedMeters,
   addMeterBands,
   emptyMeterBands,
+  classifyContactIntensity,
+  contactTagFromDetails,
 } from './loadModel.js';
 import { SAMPLE_WEEK } from './__fixtures__/sampleWeek.js';
 
@@ -218,6 +220,57 @@ describe('week label (acute:chronic)', () => {
     expect(getWeekLoadStatus(1400, hist).status).toBe('high');
     expect(getWeekLoadStatus(1600, hist).status).toBe('spike');
     expect(getWeekLoadStatus(1600, hist).isWarning).toBe(true);
+  });
+});
+
+describe('contact intensity', () => {
+  const c = (title, type = 'plyo_fast_ssc', details = '', extra = {}) => classifyContactIntensity({ title, type, details, ...extra });
+
+  it('reads titles from the live library', () => {
+    expect(c('Ankle Pogo Hops (in place)')).toBe('low');
+    expect(c('Pogo Hops Front on Box', 'plyometrics')).toBe('low');
+    expect(c('Single-Leg Pogo Hops')).toBe('med');
+    expect(c('Hurdle Hops (40 cm)')).toBe('med');
+    expect(c('Alternate Leg Bounding', 'plyometrics')).toBe('med');
+    expect(c('Standing Broad Jump', 'plyo_slow_ssc')).toBe('med');
+    expect(c('Double-Leg Broad Jump to Sand Pit', 'long_jump')).toBe('med');
+    expect(c('CMJ Test (OVR Jump)', 'plyo_slow_ssc')).toBe('med');
+    expect(c('Drop Jumps (30cm)')).toBe('high');
+    expect(c('Depth Drop to Broad Jump', 'plyometrics')).toBe('high');
+    expect(c('Single-Leg Hurdle Hops', 'plyometrics')).toBe('high');
+    expect(c('Pop-Up Takeoff from 4 Strides', 'long_jump_takeoff')).toBe('high');
+    expect(c('Triple Jump - Short Approach (6-8 Strides)', 'triple_jump')).toBe('high');
+    expect(c('Standing Hop-Step-Jump into Pit', 'triple_jump')).toBe('med');
+  });
+
+  it('counts full-approach take-offs on their own, not 10-stride ones', () => {
+    expect(c('Full-Approach Long Jump', 'long_jump')).toBe('full');
+    expect(c('Full-Approach Triple Jump', 'jumps')).toBe('full');
+    expect(c('Full Approach from 10 Strides', 'long_jump_approach')).toBe('high');
+    expect(c('Full Jump from 6-Stride Approach', 'long_jump_approach')).toBe('high');
+  });
+
+  it("uses the coach's tag in the details, then the drill field", () => {
+    expect(c('Mini Hurdle Hops (30 cm, rebound)', 'plyo_fast_ssc', '[HIGH] 5 hurdles in a row')).toBe('high');
+    expect(c('Single-Leg Lateral Hop + Stick', 'plyo_slow_ssc', 'MED. Each leg')).toBe('med');
+    expect(c('Hurdle Hops (double-leg, 50cm)', 'plyo_fast_ssc', 'MED-HIGH. Stiff')).toBe('high');
+    expect(c('Pogo Jumps', 'plyo_fast_ssc', 'Low contacts. Stiff ankles')).toBe('low');
+    expect(c('Landing Drill: Standing Jump to Mat', 'plyo_slow_ssc', 'LOW-MED. Legs extend')).toBe('med');
+    expect(c('Drop Jumps (20cm)', 'plyo_fast_ssc', '[HIGH]', { contactIntensity: 'med' })).toBe('med');
+    expect(contactTagFromDetails('Stiff ankles, minimal GCT')).toBe(null);
+  });
+
+  it('splits a session into bands and keeps total contacts unchanged', () => {
+    const drills = [
+      { title: 'Ankle Pogo Hops', type: 'plyo_fast_ssc', sets: 2, reps: 10, unit: 'contacts' },
+      { title: 'Alternate Leg Bounding', type: 'plyo_slow_ssc', sets: 3, reps: 8, unit: 'contacts' },
+      { title: 'Drop Jumps (30cm)', type: 'plyo_fast_ssc', sets: 2, reps: 5, unit: 'contacts' },
+      { title: 'Full-Approach Long Jump', type: 'long_jump', sets: 1, reps: 4 },
+    ];
+    const bio = calculateSessionBiometrics(drills);
+    expect(bio.contactBands).toEqual({ low: 20, med: 24, high: 10 });
+    expect(bio.fullApproachJumps).toBe(4);
+    expect(bio.totalContacts).toBe(20 + 24 + 10 + 4);
   });
 });
 
