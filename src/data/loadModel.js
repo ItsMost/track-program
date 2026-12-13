@@ -325,18 +325,23 @@ export const classifySprintDistance = (drill) => {
   const title = (drill?.title || '').toLowerCase();
   const intensity = parseFloat(drill?.percentage) || 0;
 
-  if (type === 'tempo_extensive' || type === 'tempo_intensive' || type.startsWith('tempo') || title.includes('tempo')) {
-    return 'tempo';
-  }
-  if (type === 'speed_acceleration' || (dist >= 5 && dist <= 30 && intensity >= 85) || title.includes('accel') || title.includes('block start')) {
-    return 'accel';
-  }
-  if (type === 'speed_max_velocity' || (dist > 30 && dist <= 60 && intensity >= 90) || title.includes('fly') || title.includes('max vel')) {
-    return 'maxVel';
-  }
-  if (type === 'speed_endurance' || (dist > 60 && dist <= 300 && intensity >= 80) || title.includes('endurance') || title.includes('special')) {
-    return 'speedEndurance';
-  }
+  // 1. The drill type the coach picked wins. (Before, the distance rule ran
+  //    first, so a 30 m fly @100% typed speed_max_velocity counted as accel.)
+  if (type.startsWith('tempo')) return 'tempo';
+  if (type === 'speed_acceleration') return 'accel';
+  if (type === 'speed_max_velocity' || type === 'speed_assisted') return 'maxVel';
+  if (type === 'speed_endurance') return 'speedEndurance';
+
+  // 2. Then the title (same keywords and order as before).
+  if (title.includes('tempo')) return 'tempo';
+  if (title.includes('accel') || title.includes('block start')) return 'accel';
+  if (title.includes('fly') || title.includes('max vel')) return 'maxVel';
+  if (title.includes('endurance') || title.includes('special')) return 'speedEndurance';
+
+  // 3. Then distance + intensity (generic types: speed, speed_resisted, endurance_*, anaerobic_*).
+  if (dist >= 5 && dist <= 30 && intensity >= 85) return 'accel';
+  if (dist > 30 && dist <= 60 && intensity >= 90) return 'maxVel';
+  if (dist > 60 && dist <= 300 && intensity >= 80) return 'speedEndurance';
   if (dist > 0) {
     if (dist <= 30) return 'accel';
     if (dist <= 60) return 'maxVel';

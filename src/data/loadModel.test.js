@@ -6,6 +6,7 @@ import {
   calculateWeekLoad,
   parseCount,
   isMainLift,
+  classifySprintDistance,
 } from './loadModel.js';
 import { SAMPLE_WEEK } from './__fixtures__/sampleWeek.js';
 
@@ -213,6 +214,33 @@ describe('week label (acute:chronic)', () => {
     expect(getWeekLoadStatus(1400, hist).status).toBe('high');
     expect(getWeekLoadStatus(1600, hist).status).toBe('spike');
     expect(getWeekLoadStatus(1600, hist).isWarning).toBe(true);
+  });
+});
+
+describe('sprint classification', () => {
+  const cls = (d) => classifySprintDistance({ unit: 'meters', sets: 1, reps: 3, ...d });
+
+  it('uses the drill type before the distance rule', () => {
+    expect(cls({ type: 'speed_max_velocity', title: 'Fly 30m (30m build)', distance: 30, percentage: 100 })).toBe('maxVel');
+    expect(cls({ type: 'speed_max_velocity', title: 'In-and-Out', distance: 30, percentage: 100 })).toBe('maxVel');
+    expect(cls({ type: 'speed_acceleration', title: 'Block Starts 40m', distance: 40, percentage: 98 })).toBe('accel');
+    expect(cls({ type: 'speed_endurance', title: 'Split 60m + 60m', distance: 60, percentage: 95 })).toBe('speedEndurance');
+    expect(cls({ type: 'tempo_extensive', title: 'Extensive Tempo 100m', distance: 100, percentage: 70 })).toBe('tempo');
+  });
+
+  it('uses the title, then distance, for generic types', () => {
+    expect(cls({ type: 'speed', title: '20m Fly Sprints', distance: 20, percentage: 100 })).toBe('maxVel');
+    expect(cls({ type: 'speed', title: 'Sprint', distance: 20, percentage: 100 })).toBe('accel');
+    expect(cls({ type: 'speed', title: 'Sprint', distance: 50, percentage: 95 })).toBe('maxVel');
+    expect(cls({ type: 'speed_resisted', title: 'Sled 20m', distance: 20, percentage: 90 })).toBe('accel');
+    expect(cls({ type: 'endurance_400', title: '200m Fast', distance: 200, percentage: 90 })).toBe('speedEndurance');
+  });
+
+  it('puts the timed 30 m of a fly in max-velocity meters', () => {
+    const bio = calculateSessionBiometrics([{ title: 'Fly 30m (30m build)', type: 'speed_max_velocity', sets: 1, reps: 4, distance: 30, percentage: 100, unit: 'meters', buildUp: 30 }]);
+    expect(bio.maxVelMeters).toBe(120);
+    expect(bio.accelMeters).toBe(0);
+    expect(bio.buildUpMeters).toBe(120);
   });
 });
 
