@@ -7,6 +7,10 @@ import {
   parseCount,
   isMainLift,
   classifySprintDistance,
+  getIntensityBand,
+  weightedMeters,
+  addMeterBands,
+  emptyMeterBands,
 } from './loadModel.js';
 import { SAMPLE_WEEK } from './__fixtures__/sampleWeek.js';
 
@@ -214,6 +218,41 @@ describe('week label (acute:chronic)', () => {
     expect(getWeekLoadStatus(1400, hist).status).toBe('high');
     expect(getWeekLoadStatus(1600, hist).status).toBe('spike');
     expect(getWeekLoadStatus(1600, hist).isWarning).toBe(true);
+  });
+});
+
+describe('intensity bands', () => {
+  it('maps % to bands with 85 and 95 in the upper band', () => {
+    expect(getIntensityBand(65)).toBe('lt70');
+    expect(getIntensityBand(70)).toBe('b70_85');
+    expect(getIntensityBand(84.9)).toBe('b70_85');
+    expect(getIntensityBand(85)).toBe('b85_95');
+    expect(getIntensityBand(95)).toBe('ge95');
+    expect(getIntensityBand('')).toBe('noPct');
+  });
+
+  it('splits a session by band, build-up in its sub-max band, no-% kept apart', () => {
+    const bio = calculateSessionBiometrics([
+      { title: 'Fly 30m', type: 'speed_max_velocity', sets: 1, reps: 4, distance: 30, buildUp: 30, percentage: 100, unit: 'meters' },
+      { title: 'Extensive Tempo 100m', type: 'tempo_extensive', sets: 1, reps: 10, distance: 100, percentage: 65, unit: 'meters' },
+      { title: 'Intensive Tempo 80m', type: 'tempo_intensive', sets: 1, reps: 6, distance: 80, percentage: 85, unit: 'meters' },
+      { title: 'Strides', type: 'speed', sets: 1, reps: 4, distance: 60, unit: 'meters' },
+    ]);
+    expect(bio.meterBands).toEqual({ lt70: 1000, b70_85: 0, b85_95: 480 + 120, ge95: 120, noPct: 240 });
+    // 1000 x1 + 600 x4.4 + 120 x4.4
+    expect(bio.weightedMeters).toBe(Math.round(1000 + 600 * 4.4 + 120 * 4.4));
+  });
+
+  it('build-up of a drill below 90% stays in the drill band', () => {
+    const bio = calculateSessionBiometrics([
+      { title: 'Run', type: 'speed_max_velocity', sets: 1, reps: 2, distance: 40, buildUp: 20, percentage: 80, unit: 'meters' },
+    ]);
+    expect(bio.meterBands.b70_85).toBe(120);
+  });
+
+  it('adds bands across days', () => {
+    expect(addMeterBands({ lt70: 100, ge95: 50 }, { lt70: 20, noPct: 5 })).toEqual({ lt70: 120, b70_85: 0, b85_95: 0, ge95: 50, noPct: 5 });
+    expect(weightedMeters(emptyMeterBands())).toBe(0);
   });
 });
 
