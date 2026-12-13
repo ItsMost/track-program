@@ -436,6 +436,69 @@ export const classifyPlyoContacts = (drill) => {
   };
 };
 // ============================================================================
+// Contact intensity (Low / Med / High) and full-approach take-offs.
+// Contacts are never one number: a pogo and a depth jump are not the same
+// stress (TJ step ~15x body weight, Perttunen 2000). No validated "jump unit"
+// weighting exists, so the bands are reported side by side, not summed.
+// Full-approach take-offs are counted as jumps on their own line.
+// The coach can set drill.contactIntensity ('low'|'med'|'high'); otherwise
+// it is guessed from the title and type.
+// ============================================================================
+export const CONTACT_BANDS = [
+  { key: 'low', label: 'Low' },
+  { key: 'med', label: 'Med' },
+  { key: 'high', label: 'High' },
+];
+
+const TAKEOFF_TYPES = new Set(['long_jump_takeoff', 'long_jump_approach', 'long_jump', 'triple_jump', 'jumps']);
+const LEVEL = { low: 1, med: 2, medium: 2, high: 3 };
+const LEVEL_KEY = ['', 'low', 'med', 'high'];
+
+// The coach's own tag in the details: "[HIGH] ...", "MED-HIGH. ...",
+// "Low contacts", "LOW intensity". A range takes the higher end.
+export const contactTagFromDetails = (details = '') => {
+  const d = String(details).toLowerCase();
+  const lv = '(low|medium|med|high)';
+  const m =
+    d.match(new RegExp(`\\[${lv}(?:[- ]${lv})?(?: contacts| intensity)?\\]`)) ||
+    d.match(new RegExp(`^\\s*${lv}(?:[- ]${lv})?\\b`)) ||
+    d.match(new RegExp(`\\b${lv}(?:[- ]${lv})? (?:contacts|intensity)\\b`));
+  if (!m) return null;
+  return LEVEL_KEY[Math.max(LEVEL[m[1]] || 0, LEVEL[m[2]] || 0)] || null;
+};
+
+const isFullApproach = (text) => {
+  if (!/full[- ]?(approach|run[- ]?up|runway)|complete runway/.test(text)) return false;
+  const strides = text.match(/(\d+)[- ]?strides?/);
+  return !strides || parseInt(strides[1], 10) >= 14;
+};
+
+export const classifyContactIntensity = (drill) => {
+  const set = String(drill?.contactIntensity || '').toLowerCase();
+  if (set === 'low' || set === 'med' || set === 'high') return set;
+
+  const type = (drill?.type || '').toLowerCase();
+  const title = (drill?.title || '').toLowerCase();
+  const details = (drill?.details || '').toLowerCase();
+  const text = `${title} ${details}`;
+
+  const notTakeoff = /standing|broad/.test(title);
+  const isTakeoff = !notTakeoff && (TAKEOFF_TYPES.has(type) || /\b(long|triple) jump\b/.test(title));
+  if (isTakeoff && isFullApproach(text)) return 'full';
+
+  const tag = contactTagFromDetails(drill?.details);
+  if (tag) return tag;
+
+  if (isTakeoff) return 'high'; // short / medium approach take-offs, pop-ups, TJ bounding
+  const singleLeg = /(single|1-leg|one[- ]leg|\bsl\b|unilateral)/.test(title);
+  if (/(depth|drop jump|drop to|reactive|speed bound|altitude)/.test(title)) return 'high';
+  if (/pogo/.test(title)) return singleLeg ? 'med' : 'low';
+  if (singleLeg && /(bound|hop)/.test(title)) return 'high';
+  if (/(ankle|line hop|skip|rope|snap|low hop|box jump|step[- ]?up jump|landing drill)/.test(title)) return 'low';
+  return 'med'; // bounding, hurdle hops, broad / CMJ / squat jumps, tuck jumps, other
+};
+
+// ============================================================================
 // Session evaluation
 // Splits the day into TRACK load (sprints, tempo, runs, plyos, jumps) and GYM
 // load (strength, power, isometrics, accessories). Core / mobility / warm-up
@@ -489,6 +552,8 @@ export const calculateSessionBiometrics = (drills = [], athlete = null) => {
   let fastSscContacts = 0;
   let slowSscContacts = 0;
   let totalContacts = 0;
+  const contactBands = { low: 0, med: 0, high: 0 };
+  let fullApproachJumps = 0;
 
   let cnsLoadSum = 0;
   let mechanicalLoadSum = 0;
@@ -589,6 +654,9 @@ export const calculateSessionBiometrics = (drills = [], athlete = null) => {
     else if (isPlyo || isJump) {
       const { contacts, isFastSSC } = classifyPlyoContacts(drill);
       totalContacts += contacts;
+      const band = classifyContactIntensity(drill);
+      if (band === 'full') fullApproachJumps += s * r;
+      else contactBands[band] += contacts;
       if (isFastSSC) fastSscContacts += contacts;
       else slowSscContacts += contacts;
 
@@ -672,6 +740,8 @@ export const calculateSessionBiometrics = (drills = [], athlete = null) => {
     fastSscContacts,
     slowSscContacts,
     totalContacts,
+    contactBands,
+    fullApproachJumps,
     plyoAlert
   };
 };

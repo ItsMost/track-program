@@ -17,6 +17,7 @@ import { calculateNeuroMechanicalProfile } from '../../data/loadModel.js';
 import AthleteAccessCode from './AthleteAccessCode.jsx';
 import NutritionPlanEditor from './NutritionPlanEditor.jsx';
 import SpeedTestHistory from './SpeedTestHistory.jsx';
+import CoachingProfileFields, { coachingProfileFromAthlete } from './CoachingProfileFields.jsx';
 
 export default function AthleteProfileModal({ athlete, athletes = [], onClose, onSave, onDelete, onTestsChanged }) {
   const [tab, setTab] = useState('profile');
@@ -61,6 +62,7 @@ export default function AthleteProfileModal({ athlete, athletes = [], onClose, o
     m200: athlete.m200 || '',
     m300: athlete.m300 || '',
     m400: athlete.m400 || '',
+    ...coachingProfileFromAthlete(athlete),
   });
 
   const handleChange = (e) => {
@@ -216,6 +218,11 @@ export default function AthleteProfileModal({ athlete, athletes = [], onClose, o
                   </div>
                 </div>
               </div>
+
+              <CoachingProfileFields
+                value={formData}
+                onChange={(next) => setFormData((prev) => ({ ...prev, ...next }))}
+              />
 
               {/* General Physical Characteristics */}
               <div className="border border-slate-100 dark:border-slate-700/60 rounded-2xl p-4 space-y-3 bg-white dark:bg-slate-800">
