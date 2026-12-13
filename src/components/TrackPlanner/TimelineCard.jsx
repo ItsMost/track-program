@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { calculateRunningLoad, getBuildUpMeters, getBuildUpIntensity, PACE_SEGMENTS, SEGMENT_STRUCTURE, isCoreOrAccessory } from '../../data/loadModel.js';
 import { resolveLiftMax } from '../../data/liftMapping';
+import { paceSources, describeSource } from '../../data/speedTests.js';
 
 const CATEGORY_META = {
   speed: {
@@ -210,6 +211,7 @@ const TimelineCard = memo(function TimelineCard({
   drill,
   day,
   athleteResult,
+  paceSources: paceSourcesProp,
   index,
   isLast,
   isPreviewMode,
@@ -234,13 +236,8 @@ const TimelineCard = memo(function TimelineCard({
   const calculateSinglePace = (dist, pct) => {
     if (!dist || !pct || dist <= 0 || pct <= 0) return null;
 
-    // Collect speed tests from athlete profile
-    const speedTests = [];
-    if (athlete?.m100) speedTests.push({ dist: 100, time: parseFloat(athlete.m100) });
-    if (athlete?.m150) speedTests.push({ dist: 150, time: parseFloat(athlete.m150) });
-    if (athlete?.m200) speedTests.push({ dist: 200, time: parseFloat(athlete.m200) });
-    if (athlete?.m300) speedTests.push({ dist: 300, time: parseFloat(athlete.m300) });
-    if (athlete?.m400) speedTests.push({ dist: 400, time: parseFloat(athlete.m400) });
+    // Latest valid dated test per distance, else the profile PB (speedTests.js).
+    const speedTests = (paceSourcesProp || paceSources(athlete, [])).map((t) => ({ dist: t.dist, time: t.time }));
 
     if (speedTests.length === 0) return { error: 'No PBs set in Profile' };
 
@@ -659,6 +656,10 @@ const TimelineCard = memo(function TimelineCard({
           {(() => {
             const pace = calculateTargetPace();
             if (!pace) return null;
+            const sources = paceSourcesProp || paceSources(athlete, []);
+            const paceBasis = sources.map(describeSource).join('; ');
+            const timings = [...new Set(sources.filter((x) => x.source === 'test').map((x) => x.timing))];
+            const paceTiming = timings.length === 1 && sources.every((x) => x.source === 'test') ? `(${timings[0]})` : '';
             // No PBs in the profile: show nothing rather than an empty "Target: --" chip.
             if (pace.error) return null;
             if (pace.segments) {
@@ -670,7 +671,7 @@ const TimelineCard = memo(function TimelineCard({
                       ? 'text-cyan-700 dark:text-cyan-300 bg-cyan-500/10' 
                       : 'text-amber-700 dark:text-amber-400 bg-amber-500/10'
                   }`}
-                  title="Target times calculated per segment from athlete profile PBs"
+                  title={`Target times per segment. Based on: ${paceBasis}`}
                 >
                   Targets {pace.segments.map(s => `${s.dist} m ${s.time ? s.time + ' s' : '--'}`).join(', ')}
                 </span>
@@ -684,9 +685,9 @@ const TimelineCard = memo(function TimelineCard({
                     ? 'text-cyan-700 dark:text-cyan-300 bg-cyan-500/10' 
                     : 'text-amber-700 dark:text-amber-400 bg-amber-500/10'
                 }`}
-                title={`Calculated target pace for ${drill.distance}m at ${drill.percentage}% intensity.`}
+                title={`Target for ${drill.distance} m at ${drill.percentage}%. Based on: ${paceBasis}`}
               >
-                Target {pace.time} s
+                Target {pace.time} s{paceTiming ? ` ${paceTiming}` : ''}
               </span>
             );
           })()}

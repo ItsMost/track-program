@@ -47,6 +47,8 @@ import Sidebar from './Sidebar.jsx';
 import TimelineCard from './TimelineCard.jsx';
 import ExerciseLibrary from './ExerciseLibrary.jsx';
 import AthleteProfileModal from './AthleteProfileModal.jsx';
+import { fetchAthleteTests } from './testsApi.js';
+import { paceSources } from '../../data/speedTests.js';
 import TodayPage, { ColorChip } from '../Readiness/TodayPage.jsx';
 import { fetchReadiness, fetchOverrides, fetchDrillResults, readinessFor, weeklySrpe, markCommentSeen, isoAdd } from '../Readiness/coachReadiness.js';
 import { INITIAL_ATHLETES, INITIAL_LIBRARY, DEFAULT_800M_PROGRAM, DEFAULT_6WEEK_800M_PROGRAM, DEFAULT_LONG_JUMP_PROGRAM, DEFAULT_TRIPLE_JUMP_PROGRAM } from '../../data/constants.js';
@@ -271,6 +273,7 @@ export default function TrackFieldPlanner() {
   const [weekReadiness, setWeekReadiness] = useState({ rows: [], overrides: [] });
   // Results the athlete logged per drill in the portal, keyed "YYYY-MM-DD|drillId".
   const [weekDrillResults, setWeekDrillResults] = useState({});
+  const [athleteTests, setAthleteTests] = useState([]);
   const [showMobileTools, setShowMobileTools] = useState(false);
   const [saveBlockRangeModal, setSaveBlockRangeModal] = useState({
     isOpen: false,
@@ -916,6 +919,22 @@ export default function TrackFieldPlanner() {
       .catch(() => { /* results table not set up yet: show nothing */ });
     return () => { cancelled = true; };
   }, [selectedAthleteId, weekStartDateStr]);
+
+  // Dated speed tests of the selected athlete: target paces use the latest valid one.
+  useEffect(() => {
+    let cancelled = false;
+    setAthleteTests([]);
+    if (!selectedAthleteId) return undefined;
+    fetchAthleteTests(selectedAthleteId)
+      .then((rows) => { if (!cancelled) setAthleteTests(rows); })
+      .catch(() => { /* tests table not set up yet: profile PBs are used */ });
+    return () => { cancelled = true; };
+  }, [selectedAthleteId]);
+
+  const athletePaceSources = useMemo(
+    () => paceSources(selectedAthlete, athleteTests),
+    [selectedAthlete, athleteTests]
+  );
 
   const handleMarkCommentSeen = async (rowId) => {
     try {
@@ -2436,6 +2455,7 @@ export default function TrackFieldPlanner() {
           onClose={() => setShowProfileModal(false)}
           onSave={handleSaveProfile}
           onDelete={handleDeleteAthlete}
+          onTestsChanged={setAthleteTests}
         />
       )}
 
@@ -4847,6 +4867,7 @@ export default function TrackFieldPlanner() {
                         drill={drill}
                         day={day}
                         athleteResult={weekDrillResults[`${getDbDateStr(weekDatesFull[index])}|${drill.id}`]}
+                        paceSources={athletePaceSources}
                         index={drillIndex}
                         isLast={drillIndex === dayDrills.length - 1}
                         isPreviewMode={isPreviewMode}
