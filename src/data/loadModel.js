@@ -390,6 +390,37 @@ export const classifySprintDistance = (drill) => {
 // - Fast SSC (<250ms): Hurdle Hops, Drop Jumps, Depth Jumps, Pogos, Bounds
 // - Slow SSC (>250ms): Box Jumps, Countermovement Jumps, Broad Jumps, Tuck Jumps
 // ============================================================================
+// Unilateral text match, used when drill.perSide is not set (and to prefill
+// the editor's "Per side" box).
+const PER_SIDE_TEXT = /\b(per leg|each side|per side|l\/r|sl)\b/;
+export const detectPerSideFromText = (drill) => {
+  const title = (drill?.title || '').toLowerCase();
+  const details = (drill?.details || '').toLowerCase();
+  return title.includes('single') || title.includes('1-leg') || title.includes('unilateral') ||
+    details.includes('each leg') || PER_SIDE_TEXT.test(`${title} ${details}`);
+};
+// drill.perSide (boolean) wins; otherwise the text match decides.
+export const isPerSideDrill = (drill) =>
+  typeof drill?.perSide === 'boolean' ? drill.perSide : detectPerSideFromText(drill);
+
+// A triple jump is 3 contacts per rep (hop, step, jump), every one high
+// impact (TJ step ~15x body weight, Perttunen 2000). Long jump stays 1.
+// Decided by the title, not the type: 'triple_jump' is the whole TJ
+// category (bounding, phase drills, holds, throws), which stay 1 per rep.
+// "Triple Jump Bounds" and "... Triple Jump Takeoff" are not full jumps.
+export const isTripleJumpDrill = (drill) => {
+  const title = (drill?.title || '').toLowerCase();
+  if (/bound|take-?off/.test(title)) return false;
+  return /\btriple jumps?\b|\bhop[- ]step[- ]jump\b/.test(title);
+};
+// Contacts in one rep: drill.contactsPerRep if set (e.g. 30 m bounding ~11),
+// 3 for a triple jump, else 1.
+export const getContactsPerRep = (drill) => {
+  const set = parseFloat(drill?.contactsPerRep);
+  if (Number.isFinite(set) && set > 0) return set;
+  return isTripleJumpDrill(drill) ? 3 : 1;
+};
+
 export const classifyPlyoContacts = (drill) => {
   if (isCoreOrAccessory(drill)) {
     return {
@@ -408,9 +439,8 @@ export const classifyPlyoContacts = (drill) => {
   let r = parseCount(drill?.reps);
   if (r === 0) r = parseCount(drill?.distance) || 1;
 
-  // Unilateral multiplier
-  const isUnilateral = title.includes('single') || title.includes('1-leg') || title.includes('unilateral') || details.includes('each leg');
-  const contacts = Math.round(s * r * (isUnilateral ? 2 : 1));
+  // contacts = sets x reps x contacts per rep x (per side ? 2 : 1)
+  const contacts = Math.round(s * r * getContactsPerRep(drill) * (isPerSideDrill(drill) ? 2 : 1));
 
   let isFastSSC = false;
   if (sscType.includes('Fast') || type === 'plyo_fast_ssc') {
@@ -473,6 +503,17 @@ const isFullApproach = (text) => {
   return !strides || parseInt(strides[1], 10) >= 14;
 };
 
+// Long / triple jump take-off drills (not standing or broad jumps).
+export const isTakeoffDrill = (drill) => {
+  const type = (drill?.type || '').toLowerCase();
+  const title = (drill?.title || '').toLowerCase();
+  if (/standing|broad/.test(title)) return false;
+  return TAKEOFF_TYPES.has(type) || /\b(long|triple) jump\b/.test(title);
+};
+// Take-offs that are not full approach (full approach has its own count).
+export const isShortApproachTakeoff = (drill) =>
+  isTakeoffDrill(drill) && !isFullApproach(`${(drill?.title || '').toLowerCase()} ${(drill?.details || '').toLowerCase()}`);
+
 export const classifyContactIntensity = (drill) => {
   const set = String(drill?.contactIntensity || '').toLowerCase();
   if (set === 'low' || set === 'med' || set === 'high') return set;
@@ -482,8 +523,7 @@ export const classifyContactIntensity = (drill) => {
   const details = (drill?.details || '').toLowerCase();
   const text = `${title} ${details}`;
 
-  const notTakeoff = /standing|broad/.test(title);
-  const isTakeoff = !notTakeoff && (TAKEOFF_TYPES.has(type) || /\b(long|triple) jump\b/.test(title));
+  const isTakeoff = isTakeoffDrill(drill);
   if (isTakeoff && isFullApproach(text)) return 'full';
 
   const tag = contactTagFromDetails(drill?.details);
@@ -554,6 +594,7 @@ export const calculateSessionBiometrics = (drills = [], athlete = null) => {
   let totalContacts = 0;
   const contactBands = { low: 0, med: 0, high: 0 };
   let fullApproachJumps = 0;
+  let takeoffs = 0; // long / triple jump take-offs that are not full approach
 
   let cnsLoadSum = 0;
   let mechanicalLoadSum = 0;
@@ -657,6 +698,7 @@ export const calculateSessionBiometrics = (drills = [], athlete = null) => {
       const band = classifyContactIntensity(drill);
       if (band === 'full') fullApproachJumps += s * r;
       else contactBands[band] += contacts;
+      if (isShortApproachTakeoff(drill)) takeoffs += s * r;
       if (isFastSSC) fastSscContacts += contacts;
       else slowSscContacts += contacts;
 
@@ -742,6 +784,7 @@ export const calculateSessionBiometrics = (drills = [], athlete = null) => {
     totalContacts,
     contactBands,
     fullApproachJumps,
+    takeoffs,
     plyoAlert
   };
 };
