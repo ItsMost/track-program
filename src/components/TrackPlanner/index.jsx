@@ -54,7 +54,7 @@ import TodayPage, { ColorChip } from '../Readiness/TodayPage.jsx';
 import { fetchReadiness, fetchOverrides, fetchDrillResults, readinessFor, weeklySrpe, markCommentSeen, isoAdd } from '../Readiness/coachReadiness.js';
 import { INITIAL_ATHLETES, INITIAL_LIBRARY, DEFAULT_800M_PROGRAM, DEFAULT_6WEEK_800M_PROGRAM, DEFAULT_LONG_JUMP_PROGRAM, DEFAULT_TRIPLE_JUMP_PROGRAM } from '../../data/constants.js';
 import { supabase, isRealSupabase } from '../../supabaseClient.js';
-import { getRunningLoadProfile, calculateSessionBiometrics, checkHighLowCNSPattern, isCoreOrAccessory, getWeekLoadStatus, calculateWeekLoad, getBuildUpMeters, INTENSITY_BANDS, emptyMeterBands, addMeterBands, weightedMeters, classifyContactIntensity, CONTACT_BANDS } from '../../data/loadModel.js';
+import { getRunningLoadProfile, calculateSessionBiometrics, checkHighLowCNSPattern, isCoreOrAccessory, getWeekLoadStatus, calculateWeekLoad, getBuildUpMeters, INTENSITY_BANDS, emptyMeterBands, addMeterBands, weightedMeters, classifyContactIntensity, CONTACT_BANDS, getContactsPerRep, isPerSideDrill } from '../../data/loadModel.js';
 
 // 1. Updated Track & Field Specific Categories
 const EXERCISE_CATEGORIES = {
@@ -1214,6 +1214,7 @@ export default function TrackFieldPlanner() {
       fastSscContacts: bio.fastSscContacts || 0,
       contactBands: bio.contactBands || { low: 0, med: 0, high: 0 },
       fullApproachJumps: bio.fullApproachJumps || 0,
+      takeoffs: bio.takeoffs || 0,
       slowSscContacts: bio.slowSscContacts || 0,
       plyoAlert: bio.plyoAlert || false,
       cnsLoad: bio.cnsLoad,
@@ -1238,6 +1239,7 @@ export default function TrackFieldPlanner() {
     let weekBands = emptyMeterBands();
     const weekContactBands = { low: 0, med: 0, high: 0 };
     let weekFullApproach = 0;
+    let weekTakeoffs = 0;
     const dailyData = [];
 
     DAYS_OF_WEEK.forEach((day) => {
@@ -1245,6 +1247,7 @@ export default function TrackFieldPlanner() {
       weekBands = addMeterBands(weekBands, stats.meterBands);
       CONTACT_BANDS.forEach((b) => { weekContactBands[b.key] += stats.contactBands?.[b.key] || 0; });
       weekFullApproach += stats.fullApproachJumps || 0;
+      weekTakeoffs += stats.takeoffs || 0;
       totalLoad += stats.totalVolumeScore;
       trackLoad += stats.trackLoad;
       gymLoad += stats.gymLoad;
@@ -1308,6 +1311,7 @@ export default function TrackFieldPlanner() {
       weekWeightedMeters: weightedMeters(weekBands),
       weekContactBands,
       weekFullApproach,
+      weekTakeoffs,
       cnsPercentage,
       structuralPercentage,
       highLowWarning: highLowCheck.hasConsecutiveHighCNS ? highLowCheck.warning : null,
@@ -3014,7 +3018,7 @@ export default function TrackFieldPlanner() {
               })()}
 
               {/* Plyo contacts by intensity + full-approach take-offs */}
-              {(CONTACT_BANDS.some((b) => (weeklyStats.weekContactBands?.[b.key] || 0) > 0) || weeklyStats.weekFullApproach > 0) && (
+              {(CONTACT_BANDS.some((b) => (weeklyStats.weekContactBands?.[b.key] || 0) > 0) || weeklyStats.weekFullApproach > 0 || weeklyStats.weekTakeoffs > 0) && (
                 <div className="p-4 bg-slate-50 dark:bg-slate-900 border border-slate-100 dark:border-slate-700/80 rounded-2xl space-y-3">
                   <div className="flex justify-between items-baseline gap-2">
                     <h4 className="text-xs font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
@@ -3024,9 +3028,10 @@ export default function TrackFieldPlanner() {
                       Not summed into one number
                     </span>
                   </div>
-                  <div className="grid grid-cols-4 gap-2 text-center">
+                  <div className="grid grid-cols-5 gap-2 text-center">
                     {[
                       ...CONTACT_BANDS.map((b) => ({ key: b.key, label: b.label, value: weeklyStats.weekContactBands?.[b.key] || 0, unit: 'contacts' })),
+                      { key: 'takeoffs', label: 'Take-offs', value: weeklyStats.weekTakeoffs || 0, unit: 'short app.' },
                       { key: 'full', label: 'Full approach', value: weeklyStats.weekFullApproach || 0, unit: 'jumps' },
                     ].map((b) => (
                       <div key={b.key} className="p-2 rounded-xl bg-white dark:bg-slate-950 border border-slate-100 dark:border-slate-800">
@@ -3701,6 +3706,57 @@ export default function TrackFieldPlanner() {
                       placeholder="Value"
                       className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 dark:text-white font-medium text-sm outline-none focus:ring-2 focus:ring-blue-500"
                     />
+                  </div>
+                )}
+
+                {isContactForm(dayDrillModal.drill.type) && (
+                  <div className="flex-1 min-w-[120px]">
+                    <label
+                      className="block text-xs font-bold text-slate-500 mb-1.5 uppercase"
+                      title="Ground contacts in one rep. Contacts = sets x reps x contacts per rep (x2 per side). Empty = 1 (3 for a triple jump)."
+                    >
+                      Contacts per rep
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      step="1"
+                      value={dayDrillModal.drill.contactsPerRep ?? ''}
+                      onChange={(e) =>
+                        setDayDrillModal({
+                          ...dayDrillModal,
+                          drill: {
+                            ...dayDrillModal.drill,
+                            contactsPerRep: e.target.value === '' ? '' : Math.max(1, parseFloat(e.target.value) || 1),
+                          },
+                        })
+                      }
+                      placeholder={String(getContactsPerRep({ ...dayDrillModal.drill, contactsPerRep: '' }))}
+                      className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 dark:text-white font-medium text-sm outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                    <p className="mt-1 text-[10px] text-slate-400">e.g. 30 m bounding ≈ 10-12</p>
+                  </div>
+                )}
+
+                {isContactForm(dayDrillModal.drill.type) && (
+                  <div className="flex-1 min-w-[110px]">
+                    <label className="block text-xs font-bold text-slate-500 mb-1.5 uppercase">Per side</label>
+                    <label
+                      className="flex items-center gap-2 px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 dark:text-white font-medium text-sm cursor-pointer"
+                      title="Reps are done on each leg, so contacts are doubled."
+                    >
+                      <input
+                        type="checkbox"
+                        checked={isPerSideDrill(dayDrillModal.drill)}
+                        onChange={(e) =>
+                          setDayDrillModal({
+                            ...dayDrillModal,
+                            drill: { ...dayDrillModal.drill, perSide: e.target.checked },
+                          })
+                        }
+                      />
+                      Per side (x2)
+                    </label>
                   </div>
                 )}
 
@@ -4941,7 +4997,7 @@ export default function TrackFieldPlanner() {
                               ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/30'
                               : 'bg-purple-500/10 text-purple-600 dark:text-purple-400 border-purple-500/30'
                           }`}
-                          title={`Ground Contacts: ${dayStats.totalContacts} | By intensity: ${CONTACT_BANDS.map((b) => `${b.label} ${dayStats.contactBands?.[b.key] || 0}`).join(', ')}${dayStats.fullApproachJumps ? `, full-approach jumps ${dayStats.fullApproachJumps}` : ''} | Fast SSC: ${dayStats.fastSscContacts || 0}, Slow SSC: ${dayStats.slowSscContacts || 0}${dayStats.plyoAlert ? ' | ⚠️ Safe session limit (>80 Fast or >100 Total)!' : ''}`}
+                          title={`Ground Contacts: ${dayStats.totalContacts} | By intensity: ${CONTACT_BANDS.map((b) => `${b.label} ${dayStats.contactBands?.[b.key] || 0}`).join(', ')}${dayStats.takeoffs ? `, take-offs ${dayStats.takeoffs}` : ''}${dayStats.fullApproachJumps ? `, full-approach jumps ${dayStats.fullApproachJumps}` : ''} | Fast SSC: ${dayStats.fastSscContacts || 0}, Slow SSC: ${dayStats.slowSscContacts || 0}${dayStats.plyoAlert ? ' | ⚠️ Safe session limit (>80 Fast or >100 Total)!' : ''}`}
                         >
                           {dayStats.totalContacts} contacts
                           {(dayStats.contactBands?.high || 0) > 0 && (

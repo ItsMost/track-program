@@ -13,6 +13,7 @@ import {
   emptyMeterBands,
   classifyContactIntensity,
   contactTagFromDetails,
+  classifyPlyoContacts,
 } from './loadModel.js';
 import { SAMPLE_WEEK } from './__fixtures__/sampleWeek.js';
 
@@ -386,5 +387,65 @@ describe('build-up meters', () => {
   it('ignores build-up on non-meter units', () => {
     const plyo = { title: 'Pogo', type: 'plyo_fast_ssc', sets: '3', reps: '10', unit: 'contacts', buildUp: 30 };
     expect(calculateSessionBiometrics([plyo])).toEqual(calculateSessionBiometrics([{ ...plyo, buildUp: undefined }]));
+  });
+});
+
+describe('contact counting', () => {
+  const contacts = (drill) => classifyPlyoContacts(drill).contacts;
+  const BOUNDING = { title: 'Alternate-Leg Bounding 30m', type: 'plyo_slow_ssc', sets: 4, reps: 1, unit: 'contacts' };
+
+  it('contactsPerRep multiplies distance-based plyos; empty keeps the old count', () => {
+    expect(contacts({ ...BOUNDING, contactsPerRep: 11 })).toBe(44);
+    expect(contacts(BOUNDING)).toBe(4);
+    expect(contacts({ ...BOUNDING, contactsPerRep: '' })).toBe(4);
+    expect(calculateSessionBiometrics([{ ...BOUNDING, contactsPerRep: 11 }]).totalContacts).toBe(44);
+  });
+
+  it('a triple jump is 3 high contacts per rep; take-offs are counted on their own', () => {
+    const tj = { title: 'Triple Jump from 6 strides', type: 'triple_jump', sets: 1, reps: 4 };
+    const bio = calculateSessionBiometrics([tj]);
+    expect(bio.totalContacts).toBe(12);
+    expect(bio.contactBands).toEqual({ low: 0, med: 0, high: 12 });
+    expect(bio.takeoffs).toBe(4);
+    expect(bio.fullApproachJumps).toBe(0);
+  });
+
+  it('a full-approach triple jump counts as full-approach jumps, not take-offs', () => {
+    const full = calculateSessionBiometrics([{ title: 'Triple Jump', type: 'triple_jump', sets: 1, reps: 4, details: 'full approach' }]);
+    expect(full.fullApproachJumps).toBe(4);
+    expect(full.takeoffs).toBe(0);
+    expect(full.totalContacts).toBe(12);
+    // Existing rule: a stride count under 14 overrides "full approach".
+    const short = calculateSessionBiometrics([{ title: 'Triple Jump from 6 strides', type: 'triple_jump', sets: 1, reps: 4, details: 'full approach' }]);
+    expect(short.fullApproachJumps).toBe(0);
+    expect(short.takeoffs).toBe(4);
+  });
+
+  it('standing triple jump is 3 contacts per rep but not a take-off; long jump stays 1', () => {
+    const stj = calculateSessionBiometrics([{ title: 'Standing Triple Jump', type: 'plyo_slow_ssc', sets: 3, reps: 2 }]);
+    expect(stj.totalContacts).toBe(18);
+    expect(stj.takeoffs).toBe(0);
+    const lj = calculateSessionBiometrics([{ title: 'Long Jump from 8 strides', type: 'long_jump', sets: 1, reps: 6 }]);
+    expect(lj.totalContacts).toBe(6);
+    expect(lj.takeoffs).toBe(6);
+    expect(contacts({ title: 'Hop drill', type: 'triple_jump', sets: 1, reps: 4, contactsPerRep: 2 })).toBe(8);
+  });
+
+  it('only real triple jumps get 3 per rep, not every drill of the triple_jump type', () => {
+    expect(contacts({ title: 'Alternate Leg Bounding to Pit (RLRL)', type: 'triple_jump', sets: 3, reps: 10 })).toBe(30);
+    expect(contacts({ title: 'Triple Jump Bounds', type: 'plyometrics', sets: 3, reps: 6 })).toBe(18);
+    expect(contacts({ title: 'Depth Drop to Triple Jump Takeoff', type: 'triple_jump', sets: 3, reps: 4 })).toBe(12);
+    expect(contacts({ title: 'Standing Hop-Step-Jump into Pit', type: 'triple_jump', sets: 4, reps: 4 })).toBe(48);
+  });
+
+  it('per side: field wins, otherwise the text decides', () => {
+    expect(contacts({ title: 'Single-Leg Hops', type: 'plyo_fast_ssc', sets: 3, reps: 5 })).toBe(30);
+    expect(contacts({ title: 'Lateral Hops', type: 'plyo_fast_ssc', sets: 3, reps: 5, details: 'per leg' })).toBe(30);
+    expect(contacts({ title: 'Lateral Hops', type: 'plyo_fast_ssc', sets: 3, reps: 5 })).toBe(15);
+    expect(contacts({ title: 'Lateral Hops', type: 'plyo_fast_ssc', sets: 3, reps: 5, details: 'L/R' })).toBe(30);
+    expect(contacts({ title: 'SL Hops', type: 'plyo_fast_ssc', sets: 3, reps: 5 })).toBe(30);
+    expect(contacts({ title: 'Single-Leg Hops', type: 'plyo_fast_ssc', sets: 3, reps: 5, perSide: false })).toBe(15);
+    expect(contacts({ title: 'Lateral Hops', type: 'plyo_fast_ssc', sets: 3, reps: 5, perSide: true })).toBe(30);
+    expect(contacts({ title: 'Slalom Hops', type: 'plyo_fast_ssc', sets: 3, reps: 5 })).toBe(15);
   });
 });
