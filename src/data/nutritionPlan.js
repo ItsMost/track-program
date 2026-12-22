@@ -4,7 +4,8 @@
 /**
  * @typedef {{ protein_g_min?: number|null, protein_g_max?: number|null,
  *   carbs_high_day_g_per_kg?: number|null, carbs_low_day_g_per_kg?: number|null,
- *   water_l?: number|null }} NutritionTargets
+ *   water_l?: number|null, kcal_high_day?: number|null, kcal_low_day?: number|null,
+ *   fat_g?: string, goal?: string }} NutritionTargets  fat_g is text: a range such as "70-85"
  * @typedef {'pre_training'|'post_training'|null} MealSlot
  * @typedef {{ time: string, label: string, foods: string, notes: string,
  *   high_day_only: boolean, slot?: MealSlot }} Meal
@@ -44,7 +45,10 @@ export const emptySupplement = () => ({
 /** @returns {NutritionPlan} */
 export const emptyPlan = () => ({
   body_weight_kg: null,
-  targets: { protein_g_min: null, protein_g_max: null, carbs_high_day_g_per_kg: null, carbs_low_day_g_per_kg: null, water_l: null },
+  targets: {
+    protein_g_min: null, protein_g_max: null, carbs_high_day_g_per_kg: null, carbs_low_day_g_per_kg: null, water_l: null,
+    kcal_high_day: null, kcal_low_day: null, fat_g: '', goal: '',
+  },
   daily_schedule: [],
   supplements: [],
   massage: { frequency: '', rules: '', next_dates: [] },
@@ -75,11 +79,16 @@ export function normalizePlan(row) {
   return {
     body_weight_kg: num(row.body_weight_kg),
     targets: {
+      ...t, // keep keys this version doesn't know, so saving never deletes them
       protein_g_min: num(t.protein_g_min),
       protein_g_max: num(t.protein_g_max),
       carbs_high_day_g_per_kg: num(t.carbs_high_day_g_per_kg),
       carbs_low_day_g_per_kg: num(t.carbs_low_day_g_per_kg),
       water_l: num(t.water_l),
+      kcal_high_day: num(t.kcal_high_day),
+      kcal_low_day: num(t.kcal_low_day),
+      fat_g: str(t.fat_g),
+      goal: str(t.goal),
     },
     daily_schedule: arr(row.daily_schedule).map((x) => {
       const r = obj(x);
@@ -121,7 +130,7 @@ export function isPlanEmpty(plan) {
   const p = normalizePlan(plan);
   return (
     p.body_weight_kg === null &&
-    Object.values(p.targets).every((v) => v === null) &&
+    Object.values(p.targets).every((v) => v === null || (typeof v === 'string' && !v.trim())) &&
     p.daily_schedule.length === 0 &&
     p.supplements.length === 0 &&
     !p.massage.frequency && !p.massage.rules && p.massage.next_dates.length === 0 &&
@@ -145,7 +154,7 @@ export function planForSave(plan) {
   const trim = (s) => s.trim();
   return {
     body_weight_kg: p.body_weight_kg,
-    targets: p.targets,
+    targets: { ...p.targets, fat_g: trim(p.targets.fat_g), goal: trim(p.targets.goal) },
     daily_schedule: p.daily_schedule
       .map((m) => ({ ...m, time: trim(m.time), label: trim(m.label), foods: trim(m.foods), notes: trim(m.notes) }))
       .filter((m) => m.time || m.label || m.foods || m.notes),
@@ -163,8 +172,8 @@ export function planForSave(plan) {
 }
 
 /**
- * Another athlete's plan as a starting point for this one. Body weight and
- * massage dates are personal, so this athlete's own values are kept.
+ * Another athlete's plan as a starting point for this one. Body weight, goal
+ * and massage dates are personal, so this athlete's own values are kept.
  * @returns {NutritionPlan}
  */
 export function copyPlan(source, current) {
@@ -173,6 +182,7 @@ export function copyPlan(source, current) {
   return {
     ...from,
     body_weight_kg: own.body_weight_kg,
+    targets: { ...own.targets, ...from.targets, goal: own.targets.goal },
     massage: { ...from.massage, next_dates: own.massage.next_dates },
   };
 }
@@ -240,5 +250,6 @@ export function buildToday(plan, { workoutTitle, hasMassage, today }) {
     supplements,
     carbsPerKg,
     carbsG,
+    kcal: high ? p.targets.kcal_high_day : p.targets.kcal_low_day,
   };
 }
