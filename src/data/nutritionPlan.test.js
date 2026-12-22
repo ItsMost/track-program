@@ -143,3 +143,53 @@ describe('isMassageDrill', () => {
     expect(isMassageDrill(null)).toBe(false);
   });
 });
+
+describe('calories, fat and goal targets', () => {
+  const targets = { protein_g_min: 120, goal: ' Gain 2 kg\nby March ', kcal_high_day: 3200, kcal_low_day: '2700', fat_g: ' 70-85 ' };
+
+  it('survive normalizePlan and planForSave', () => {
+    expect(normalizePlan({ targets }).targets).toMatchObject({ kcal_high_day: 3200, kcal_low_day: 2700, fat_g: ' 70-85 ', goal: ' Gain 2 kg\nby March ' });
+    expect(planForSave({ targets }).targets).toMatchObject({
+      protein_g_min: 120, kcal_high_day: 3200, kcal_low_day: 2700, fat_g: '70-85', goal: 'Gain 2 kg\nby March',
+    });
+  });
+
+  it('keeps unknown target keys on save', () => {
+    const saved = planForSave({ targets: { ...targets, fibre_g: 30, sodium: { min: 2 } } });
+    expect(saved.targets.fibre_g).toBe(30);
+    expect(saved.targets.sodium).toEqual({ min: 2 });
+  });
+
+  it('old plans without the new fields still work', () => {
+    const t = normalizePlan(plan).targets;
+    expect(t).toMatchObject({ protein_g_min: 120, water_l: 3, kcal_high_day: null, kcal_low_day: null, fat_g: '', goal: '' });
+    expect(buildToday(plan, { workoutTitle: 'HIGH Speed', today: '2026-12-06' }).kcal).toBe(null);
+    expect(isPlanEmpty(emptyPlan())).toBe(true);
+    expect(isPlanEmpty({ targets: { goal: '  ', fat_g: '' } })).toBe(true);
+    expect(isPlanEmpty({ targets: { goal: 'Lean' } })).toBe(false);
+    expect(isPlanEmpty({ targets: { kcal_low_day: 2700 } })).toBe(false);
+  });
+
+  it("copyPlan keeps this athlete's own goal and unknown keys", () => {
+    const copied = copyPlan({ targets }, { targets: { goal: 'Stay at 60 kg', kcal_high_day: 2000, fibre_g: 30 } });
+    expect(copied.targets.goal).toBe('Stay at 60 kg');
+    expect(copied.targets.kcal_high_day).toBe(3200);
+    expect(copied.targets.fibre_g).toBe(30);
+    expect(copyPlan({ targets }, emptyPlan()).targets.goal).toBe('');
+  });
+
+  it('buildToday picks the calories for the day', () => {
+    expect(buildToday({ targets }, { workoutTitle: 'HIGH Speed', today: '2026-12-06' }).kcal).toBe(3200);
+    expect(buildToday({ targets }, { workoutTitle: 'LOW Tempo', today: '2026-12-06' }).kcal).toBe(2700);
+    expect(buildToday({ targets }, { workoutTitle: null, today: '2026-12-06' }).kcal).toBe(2700);
+  });
+});
+
+describe('meal options', () => {
+  it('keeps line breaks inside foods and notes on save', () => {
+    const foods = 'A) 3 eggs + foul\nB) Gebna areesh\nC) Oats';
+    const saved = planForSave({ daily_schedule: [{ label: 'Breakfast', foods: `${foods}\n`, notes: 'one\ntwo' }] });
+    expect(saved.daily_schedule[0].foods).toBe(foods);
+    expect(saved.daily_schedule[0].notes).toBe('one\ntwo');
+  });
+});

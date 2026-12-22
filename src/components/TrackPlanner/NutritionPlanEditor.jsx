@@ -95,7 +95,7 @@ export default function NutritionPlanEditor({ athlete, athletes = [], onDirtyCha
     if (!row) { setMessage({ kind: 'error', text: `${source.name} has no plan yet.` }); return; }
     if (!window.confirm(`Replace the form with ${source.name}'s plan? Nothing is saved until you click Save plan.`)) return;
     update((p) => copyPlan(row, { ...p, body_weight_kg: p.body_weight_kg ?? athleteWeight }));
-    setMessage({ kind: 'ok', text: `Copied from ${source.name} (without massage dates). Review it, then click Save plan.` });
+    setMessage({ kind: 'ok', text: `Copied from ${source.name} (without goal or massage dates). Review it, then click Save plan.` });
     setCopyFrom('');
   };
 
@@ -166,7 +166,11 @@ export default function NutritionPlanEditor({ athlete, athletes = [], onDirtyCha
             <NumField label="Carbs HIGH day (g/kg)" value={plan.targets.carbs_high_day_g_per_kg} step="0.1" onChange={(v) => setIn('targets', 'carbs_high_day_g_per_kg', v)} />
             <NumField label="Carbs LOW day (g/kg)" value={plan.targets.carbs_low_day_g_per_kg} step="0.1" onChange={(v) => setIn('targets', 'carbs_low_day_g_per_kg', v)} />
             <NumField label="Water (L)" value={plan.targets.water_l} step="0.1" onChange={(v) => setIn('targets', 'water_l', v)} />
+            <NumField label="Calories HIGH day (kcal)" value={plan.targets.kcal_high_day} onChange={(v) => setIn('targets', 'kcal_high_day', v)} />
+            <NumField label="Calories LOW day (kcal)" value={plan.targets.kcal_low_day} onChange={(v) => setIn('targets', 'kcal_low_day', v)} />
+            <TextField label="Fat (g)" value={plan.targets.fat_g} placeholder="70-85" onChange={(v) => setIn('targets', 'fat_g', v)} />
           </div>
+          <TextArea label="Goal" value={plan.targets.goal} onChange={(v) => setIn('targets', 'goal', v)} />
         </Section>
 
         {/* Daily schedule */}

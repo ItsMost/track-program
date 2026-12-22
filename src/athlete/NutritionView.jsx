@@ -72,7 +72,15 @@ export default function NutritionView({ code }) {
           <Stat label="Carbs" value={today.carbsG !== null ? `${today.carbsG} g` : today.carbsPerKg !== null ? `${fmtNum(today.carbsPerKg)} g/kg` : '—'} />
           <Stat label="Protein" value={rangeText(t.protein_g_min, t.protein_g_max, ' g')} />
           <Stat label="Water" value={t.water_l !== null ? `${fmtNum(t.water_l)} L` : '—'} />
+          {today.kcal !== null && <Stat label="Calories" value={`${fmtNum(today.kcal)} kcal`} />}
+          {t.fat_g.trim() && <Stat label="Fat" value={/\d$/.test(t.fat_g.trim()) ? `${t.fat_g.trim()} g` : t.fat_g} />}
         </div>
+        {t.goal.trim() && (
+          <div className="px-4 pb-3">
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">Goal</p>
+            <p dir="auto" className="text-[13px] text-slate-700 dark:text-slate-200 whitespace-pre-line break-words leading-snug">{t.goal.trim()}</p>
+          </div>
+        )}
 
         {today.high && (today.meals.some((m) => m.highlight) || today.supplements.some((s) => s.highlight)) && (
           <div className="border-t border-slate-100 dark:border-slate-800 px-4 py-3 space-y-2">
@@ -81,7 +89,9 @@ export default function NutritionView({ code }) {
               {today.meals.filter((m) => m.highlight).map((m, i) => (
                 <li key={`m${i}`} className="text-[13px]">
                   <span className="font-semibold tabular-nums">{m.time && `${m.time} · `}{m.label || SLOT_LABEL[m.slotResolved] || 'Meal'}</span>
-                  {m.foods && <span className="text-slate-600 dark:text-slate-300"> — {m.foods}</span>}
+                  {m.foods && (m.foods.includes('\n')
+                    ? <p dir="auto" className="mt-0.5 text-slate-600 dark:text-slate-300 whitespace-pre-line break-words leading-snug">{m.foods}</p>
+                    : <span className="text-slate-600 dark:text-slate-300 break-words"> — {m.foods}</span>)}
                 </li>
               ))}
               {today.supplements.filter((s) => s.highlight).map((s, i) => (
@@ -109,8 +119,8 @@ export default function NutritionView({ code }) {
                     {m.slotResolved && <Tag>{SLOT_LABEL[m.slotResolved]}</Tag>}
                     {m.high_day_only && <Tag tone="orange">HIGH days</Tag>}
                   </div>
-                  {m.foods && <p dir="auto" className="text-[13px] text-slate-700 dark:text-slate-200 leading-snug">{m.foods}</p>}
-                  {m.notes && <p dir="auto" className="text-[12.5px] text-slate-500 dark:text-slate-400 leading-snug">{m.notes}</p>}
+                  {m.foods && <p dir="auto" className="text-[13px] text-slate-700 dark:text-slate-200 leading-snug whitespace-pre-line break-words">{m.foods}</p>}
+                  {m.notes && <p dir="auto" className="text-[12.5px] text-slate-500 dark:text-slate-400 leading-snug whitespace-pre-line break-words">{m.notes}</p>}
                 </div>
               </li>
             ))}
