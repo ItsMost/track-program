@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Timer, Plus, Trash2, Loader2 } from 'lucide-react';
 import { TEST_KEYS, TIMING_METHODS, latestValidTests } from '../../data/speedTests.js';
 import { fetchAthleteTests, addAthleteTest, updateAthleteTest, deleteAthleteTest } from './testsApi.js';
@@ -18,6 +19,7 @@ export default function SpeedTestHistory({ athleteId, onTestsChanged }) {
   const [error, setError] = useState('');
   const [form, setForm] = useState(emptyForm);
   const [busy, setBusy] = useState(false);
+  const formId = useId();
 
   useEffect(() => {
     let alive = true;
@@ -38,6 +40,7 @@ export default function SpeedTestHistory({ athleteId, onTestsChanged }) {
 
   const add = async (e) => {
     e.preventDefault();
+    e.stopPropagation(); // React would pass it on to the profile form and save the profile
     const value = parseFloat(form.value);
     if (!(value > 0)) { setError('Enter a time in seconds'); return; }
     if (!form.valid && !form.note.trim()) { setError('Write why the test is invalid'); return; }
@@ -91,38 +94,43 @@ export default function SpeedTestHistory({ athleteId, onTestsChanged }) {
         <span className="text-[10px] text-slate-400">Saved right away. Target paces use the latest valid test.</span>
       </div>
 
-      <form onSubmit={add} className="grid grid-cols-2 sm:grid-cols-6 gap-2 items-end">
+      {/* This block sits inside the profile form, and a form inside a form breaks:
+          the browser reloads the page instead of saving. So the form element lives
+          in <body> and the fields point to it. */}
+      {createPortal(<form id={formId} onSubmit={add} />, document.body)}
+      <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 items-end">
         <label className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">Date
-          <input type="date" className={inputCls} value={form.test_date} onChange={(e) => setForm({ ...form, test_date: e.target.value })} required />
+          <input form={formId} type="date" className={inputCls} value={form.test_date} onChange={(e) => setForm({ ...form, test_date: e.target.value })} required />
         </label>
         <label className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">Test
-          <select className={inputCls} value={form.test_key} onChange={(e) => setForm({ ...form, test_key: e.target.value })}>
+          <select form={formId} className={inputCls} value={form.test_key} onChange={(e) => setForm({ ...form, test_key: e.target.value })}>
             {TEST_KEYS.map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}
           </select>
         </label>
         <label className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">Time (s)
-          <input type="number" step="0.01" min="0" className={inputCls} value={form.value} onChange={(e) => setForm({ ...form, value: e.target.value })} placeholder="e.g. 10.75" required />
+          <input form={formId} type="number" step="0.01" min="0" className={inputCls} value={form.value} onChange={(e) => setForm({ ...form, value: e.target.value })} placeholder="e.g. 10.75" required />
         </label>
         <label className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">Timing
-          <select className={inputCls} value={form.timing} onChange={(e) => setForm({ ...form, timing: e.target.value })}>
+          <select form={formId} className={inputCls} value={form.timing} onChange={(e) => setForm({ ...form, timing: e.target.value })}>
             {TIMING_METHODS.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}
           </select>
         </label>
         <label className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300 pb-1.5">
-          <input type="checkbox" checked={!form.valid} onChange={(e) => setForm({ ...form, valid: !e.target.checked })} />
+          <input form={formId} type="checkbox" checked={!form.valid} onChange={(e) => setForm({ ...form, valid: !e.target.checked })} />
           Invalid
         </label>
-        <button type="submit" disabled={busy} className="flex items-center justify-center gap-1 px-3 py-1.5 rounded-lg bg-orange-500 text-white text-xs font-bold disabled:opacity-60">
+        <button type="submit" form={formId} disabled={busy} className="flex items-center justify-center gap-1 px-3 py-1.5 rounded-lg bg-orange-500 text-white text-xs font-bold disabled:opacity-60">
           {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />} Add
         </button>
         <input
+          form={formId}
           className={`${inputCls} col-span-2 sm:col-span-6`}
           value={form.note}
           maxLength={300}
           onChange={(e) => setForm({ ...form, note: e.target.value })}
           placeholder={form.valid ? 'Note (wind, surface, splits…), optional' : 'Why is it invalid? (required)'}
         />
-      </form>
+      </div>
 
       {error && <p className="text-[11px] font-semibold text-rose-600">{error}</p>}
 

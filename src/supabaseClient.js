@@ -138,6 +138,13 @@ class MockSupabaseQuery {
     return this;
   }
 
+  // Like supabase-js: exactly one row, returned as an object
+  single() {
+    return this.then(({ data }) => (data.length === 1
+      ? { data: data[0], error: null }
+      : { data: null, error: { message: `Expected one row, got ${data.length}` } }));
+  }
+
   // Promise-compatible thenable interface to execute lazily
   then(onfulfilled, onrejected) {
     let resultData = [];
