@@ -53,7 +53,7 @@ export default function NutritionView({ code }) {
         <div className="px-4 pt-3 pb-2 flex items-start justify-between gap-2">
           <div className="min-w-0">
             <p className="text-xs font-semibold text-orange-600 dark:text-orange-400">Today · {shortDate(data.today)}</p>
-            <h3 className="text-[15px] font-semibold leading-tight truncate">{data.today_workout_title || 'No workout today'}</h3>
+            <h3 className="text-[15px] font-semibold leading-tight">{data.today_workout_title || 'No workout today'}</h3>
           </div>
           {today.hasWorkout && (
             <span className={`shrink-0 px-2 py-1 rounded-lg text-[11px] font-bold ${today.high ? 'bg-orange-500 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'}`}>
@@ -139,18 +139,18 @@ export default function NutritionView({ code }) {
               const hl = today.high && s.days === 'high_days';
               return (
                 <li key={i} className={`px-4 py-2.5 ${hl ? 'bg-orange-50 dark:bg-orange-950/30' : ''}`}>
-                  <div className="flex items-baseline justify-between gap-3">
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-3">
                     <p className="text-[14px] font-semibold leading-snug flex items-center gap-1.5">
                       {s.name}
-                      {s.certified_required && <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" aria-label="Use a certified product" />}
+                      {s.certified_required && <ShieldCheck className="w-3.5 h-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-label="Use a certified product" />}
                     </p>
-                    {s.dose && <span className="shrink-0 text-[13px] font-semibold tabular-nums">{s.dose}</span>}
+                    {s.dose && <span className="min-w-0 text-[13px] font-semibold tabular-nums">{s.dose}</span>}
                   </div>
                   <p className="text-[13px] text-slate-600 dark:text-slate-300">
-                    {[s.timing, DAYS_LABEL[s.days]].filter(Boolean).join(' · ')}
+                    {[s.timing.trim() !== '-' && s.timing, DAYS_LABEL[s.days]].filter(Boolean).join(' · ')}
                   </p>
                   {s.purpose && <p dir="auto" className="text-[12.5px] text-slate-500 dark:text-slate-400">{s.purpose}</p>}
-                  {s.notes && <p dir="auto" className="text-[12.5px] text-slate-500 dark:text-slate-400">{s.notes}</p>}
+                  {s.notes && <p dir="auto" className="text-[12.5px] text-slate-500 dark:text-slate-400 whitespace-pre-line">{s.notes}</p>}
                   {s.certified_required && <p className="text-[12px] text-emerald-700 dark:text-emerald-400">Use a batch-tested / certified product only.</p>}
                 </li>
               );
@@ -223,8 +223,8 @@ function Card({ icon: Icon, title, subtitle, children }) {
   return (
     <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-3">
       <div className="flex items-center justify-between gap-2 mb-2">
-        <h3 className="text-[15px] font-semibold flex items-center gap-2"><Icon className="w-4 h-4 text-orange-500" /> {title}</h3>
-        {subtitle && <span className="text-xs text-slate-500 dark:text-slate-400">{subtitle}</span>}
+        <h3 className="shrink-0 text-[15px] font-semibold flex items-center gap-2"><Icon className="w-4 h-4 text-orange-500" /> {title}</h3>
+        {subtitle && <span className="min-w-0 text-right text-xs text-slate-500 dark:text-slate-400">{subtitle}</span>}
       </div>
       {children}
     </section>
@@ -233,7 +233,7 @@ function Card({ icon: Icon, title, subtitle, children }) {
 
 function Stat({ label, value }) {
   return (
-    <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 px-2 py-2">
+    <div className="min-w-0 rounded-xl bg-slate-50 dark:bg-slate-800/60 px-2 py-2">
       <p className="text-[11px] text-slate-500 dark:text-slate-400">{label}</p>
       <p className="text-[14px] font-semibold tabular-nums">{value}</p>
     </div>

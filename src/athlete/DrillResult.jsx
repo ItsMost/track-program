@@ -55,7 +55,7 @@ export default function DrillResult({ code, date, drill, saved, canLog, onSaved 
       {hasSaved && !open && (
         <p dir="auto" className="text-[12.5px] text-teal-700 dark:text-teal-300 tabular-nums flex items-center gap-1">
           <Check className="w-3.5 h-3.5 shrink-0" />
-          <span>{saved.result || '—'}{saved.rpe != null ? ` · RPE ${saved.rpe}` : ''}</span>
+          <span className="min-w-0">{saved.result || '—'}{saved.rpe != null ? ` · RPE ${saved.rpe}` : ''}</span>
         </p>
       )}
       {canLog && canLogDrill(drill) && !open && (
