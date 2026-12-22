@@ -191,7 +191,7 @@ export default function NutritionPlanEditor({ athlete, athletes = [], onDirtyCha
                 title={m.label || `Meal ${i + 1}`}
               >
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  <TextField label="Time" type="time" value={m.time} onChange={(v) => setListItem('daily_schedule', i, 'time', v)} />
+                  <TextField label="Time" value={m.time} placeholder="13:00 or 13:00-15:00" onChange={(v) => setListItem('daily_schedule', i, 'time', v)} />
                   <TextField label="Label" value={m.label} placeholder="Breakfast" onChange={(v) => setListItem('daily_schedule', i, 'label', v)} />
                   <div>
                     <label className={labelCls}>Training meal</label>

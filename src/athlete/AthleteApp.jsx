@@ -105,7 +105,7 @@ export default function AthleteApp() {
         </div>
       </header>
 
-      <main className="max-w-md mx-auto px-4 pt-4 pb-28">
+      <main className="max-w-md mx-auto px-4 pt-4 pb-28 break-words">
         {tab === 'week' ? (
           <WeekView
             code={code}
