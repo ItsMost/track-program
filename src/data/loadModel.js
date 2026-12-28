@@ -219,16 +219,46 @@ export const isMainLift = (drill) => {
   return MAIN_LIFT_PATTERNS.some((re) => re.test(title));
 };
 
-const isHoldBased = (drill) => {
-  const type = String(drill?.type || '').toLowerCase();
-  const unit = String(drill?.unit || '').toLowerCase();
-  const reps = String(drill?.reps || '').toLowerCase();
-  if (type === 'isometric_switch') return false; // rep-based quasi-iso switches
-  return (
-    type.startsWith('isometric') ||
-    unit === 'sec' || unit === 'secs' || unit === 'seconds' || unit === 's' ||
-    /\d\s*(s|sec|secs|seconds)\b/.test(reps)
-  );
+const SEC_UNITS = ['sec', 'secs', 'seconds', 's'];
+const NOT_HOLD_BASES = ['speed', 'tempo', 'endurance', 'anaerobic', 'plyo', 'plyometrics', 'long', 'triple'];
+const HOLD_TITLE = /\b(iso|isometrics?|hold|push|pull|plank|sit)\b/;
+export const ASSUMED_HOLD_SEC = 3; // load only, when the coach did not write the seconds
+
+// Timed hold -> { reps, sec, secText, sides, showSides, missing }; null when the
+// drill is counted in reps. Seconds come from holdSec; older days have them in
+// reps ("30" with unit sec, or "4x3s").
+export const getHold = (drill) => {
+  if (!drill) return null;
+  const type = String(drill.type || '').toLowerCase();
+  const base = type.split('_')[0];
+  if (NOT_HOLD_BASES.includes(base)) return null;
+  const unit = String(drill.unit || '').toLowerCase();
+  const raw = String(drill.reps ?? '').trim();
+  const result = (reps, secText) => {
+    const sec = parseCount(secText);
+    return {
+      reps: Math.max(1, Math.round(parseCount(reps) || 1)),
+      sec,
+      secText: String(secText).trim(),
+      sides: isPerSideDrill(drill) ? 2 : 1,
+      showSides: drill.perSide === true,
+      missing: !(sec > 0),
+    };
+  };
+
+  if (drill.holdSec != null) return result(raw, drill.holdSec);
+  if (type === 'isometric_switch') return null; // rep-based quasi-iso switches
+
+  const isIso = base === 'isometric';
+  const secondsInReps = /^(\d+\s*[x×*]\s*)?\d+(\.\d+)?(\s*[-–]\s*\d+)?\s*(s|secs?|seconds)$/i.test(raw);
+  if (SEC_UNITS.includes(unit) || secondsInReps || (isIso && unit !== 'reps')) {
+    const parts = raw.replace(/\s*(s|secs?|seconds)$/i, '').split(/\s*[x×*]\s*/);
+    const secText = parts.pop();
+    return result(parts.join('x'), secText);
+  }
+  const overcoming = type === 'isometric_overcoming';
+  if (isIso && (overcoming || HOLD_TITLE.test(String(drill.title || '').toLowerCase()))) return result(raw, '');
+  return null;
 };
 
 // Load of one gym exercise. Returns { load, cnsShare, kind }.
@@ -241,8 +271,9 @@ export const calculateGymDrillLoad = (drill) => {
   const pct = getPercent(drill);
 
   // Isometrics: total hold time x small factor, never seconds-as-reps.
-  if (baseType === 'isometric' && isHoldBased(drill)) {
-    const seconds = sets * reps;
+  const hold = getHold(drill);
+  if (hold) {
+    const seconds = sets * hold.reps * (hold.sec || ASSUMED_HOLD_SEC) * hold.sides;
     const intensity = (pct > 0 ? pct : 60) / 100;
     const overcoming = type === 'isometric_overcoming' || title.includes('overcoming') || title.includes('imtp');
     const factor = overcoming ? ISO_LOAD_PER_SEC * 2.5 : ISO_LOAD_PER_SEC;

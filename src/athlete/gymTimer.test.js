@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseDuration, parseRest, buildGymSteps, dayHasGym, formatSeconds, groupSupersets, summarizeExercises, estimateRemainingSec, stepsSignature, isUsableProgress } from './gymTimer.js';
+import { parseDuration, parseRest, buildGymSteps, dayHasGym, formatSeconds, groupSupersets, summarizeExercises, estimateRemainingSec, stepsSignature, isUsableProgress, holdSegments, holdAt } from './gymTimer.js';
 
 describe('parseDuration / parseRest', () => {
   it('reads common rest formats', () => {
@@ -95,9 +95,9 @@ describe('exercise list and progress', () => {
   });
 
   it('estimates remaining time from sets and rests', () => {
-    // all 6 sets: 6 * 45 work + rests 120 + 0(nordic) + 60 + 0 + 60(last set rest set to 0)
+    // 4 lifts * 45 + 2 holds * (5 get ready + 20) + rests 120 + 0(nordic) + 60 + 0 + 60(last set rest set to 0)
     const total = estimateRemainingSec(steps, 0);
-    expect(total).toBe(6 * 45 + steps.reduce((a, s) => a + s.restAfterSec, 0));
+    expect(total).toBe(4 * 45 + 2 * 25 + steps.reduce((a, s) => a + s.restAfterSec, 0));
     expect(estimateRemainingSec(steps, 0, 'rest', 30)).toBe(30 + total - 45 - steps[0].restAfterSec);
   });
 
@@ -108,5 +108,42 @@ describe('exercise list and progress', () => {
     expect(isUsableProgress(saved, { code: 'A1', date: '2026-11-12', signature })).toBe(false);
     expect(isUsableProgress(saved, { code: 'A1', date: '2026-11-13', signature: 'changed' })).toBe(false);
     expect(isUsableProgress({ ...saved, savedAt: Date.now() - 13 * 3600e3 }, { code: 'A1', date: '2026-11-13', signature })).toBe(false);
+  });
+});
+
+describe('hold countdown', () => {
+  const iso = { title: 'Calf Iso', type: 'isometric_overcoming', sets: 2, reps: '4', holdSec: '3', unit: 'sec', rest: '3s / 2m', percentage: 90, kneeAngle: '0', perSide: false };
+
+  it('gives the timer reps, seconds, rests, effort and knee angle', () => {
+    const [s] = buildGymSteps([iso], athlete);
+    expect(s).toMatchObject({ reps: '4 × 3 s hold', load: '90% effort · Knee 0°', restAfterSec: 120 });
+    expect(s.hold).toEqual({ reps: 4, sec: 3, sides: 1, repRestSec: 3 });
+  });
+
+  it('has no countdown when seconds are missing or it is not a hold', () => {
+    const [a, b] = buildGymSteps([{ ...iso, sets: 1, holdSec: '' }, { title: 'Back Squat', type: 'strength_double_leg', sets: 1, reps: 5 }], athlete);
+    expect(a.hold).toBeNull();
+    expect(a.reps).toBe('4 reps');
+    expect(b.hold).toBeNull();
+  });
+
+  it('runs get ready, hold, rest, hold and then ends', () => {
+    const segs = holdSegments({ reps: 2, sec: 3, sides: 1, repRestSec: 4 });
+    expect(segs.map((s) => `${s.kind}${s.sec}`)).toEqual(['ready5', 'hold3', 'rest4', 'hold3']);
+    expect(holdAt(segs, 0)).toMatchObject({ kind: 'ready', left: 5 });
+    expect(holdAt(segs, 5)).toMatchObject({ kind: 'hold', rep: 1, left: 3 });
+    expect(holdAt(segs, 7.4)).toMatchObject({ kind: 'hold', left: 1 });
+    expect(holdAt(segs, 8)).toMatchObject({ kind: 'rest', left: 4 });
+    expect(holdAt(segs, 12)).toMatchObject({ kind: 'hold', rep: 2 });
+    expect(holdAt(segs, 15)).toBeNull();
+  });
+
+  it('gives time to switch sides', () => {
+    expect(holdSegments({ reps: 1, sec: 30, sides: 2, repRestSec: 3 }).map((s) => `${s.kind}${s.side}`)).toEqual(['ready1', 'hold1', 'switch2', 'hold2']);
+  });
+
+  it('uses the real hold time in the time left', () => {
+    const steps = buildGymSteps([{ ...iso, sets: 1 }], athlete);
+    expect(estimateRemainingSec(steps, 0)).toBe(5 + 4 * 3 + 3 * 3);
   });
 });
