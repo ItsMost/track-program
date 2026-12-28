@@ -50,6 +50,8 @@ import AthleteProfileModal from './AthleteProfileModal.jsx';
 import { fetchAthleteTests } from './testsApi.js';
 import { paceSources } from '../../data/speedTests.js';
 import { checkSprintDay } from '../../data/dayChecks.js';
+import { checkWeek } from '../../data/weekChecks.js';
+import ProgramChecks from './ProgramChecks.jsx';
 import { createDaySaver, isSameDay } from '../../data/daySaver.js';
 import SaveStatus from './SaveStatus.jsx';
 import TodayPage, { ColorChip } from '../Readiness/TodayPage.jsx';
@@ -355,6 +357,7 @@ export default function TrackFieldPlanner() {
   // Total load of the 4 weeks before the visible week (oldest first), used for
   // the acute:chronic week label.
   const [previousWeekLoads, setPreviousWeekLoads] = useState([]);
+  const [previousWeeks, setPreviousWeeks] = useState([]); // same weeks, as days with drills
 
   const toastTimer = useRef(null);
   const handleToast = (msg) => {
@@ -986,6 +989,7 @@ export default function TrackFieldPlanner() {
     // Clear right away so the label never shows a ratio computed from another
     // athlete's or another week's history while the fetch is in flight.
     setPreviousWeekLoads([]);
+    setPreviousWeeks([]);
     const fetchPreviousWeeks = async () => {
       if (!selectedAthleteId) return;
       const DAY_MS = 24 * 60 * 60 * 1000;
@@ -1001,6 +1005,7 @@ export default function TrackFieldPlanner() {
           .lte('workout_date', getDbDateStr(rangeEnd));
         if (error) throw error;
         const loads = [];
+        const weeks = [];
         for (let w = 0; w < 4; w++) {
           const wStartStr = getDbDateStr(new Date(rangeStart.getTime() + w * 7 * DAY_MS));
           const wEndStr = getDbDateStr(new Date(rangeStart.getTime() + (w * 7 + 6) * DAY_MS));
@@ -1008,10 +1013,14 @@ export default function TrackFieldPlanner() {
             .filter((row) => row.workout_date >= wStartStr && row.workout_date <= wEndStr)
             .map((row) => row.drills || [])
             .filter((drills) => drills.length > 0);
+          weeks.push(days.map((drills) => ({ drills })));
           // A week counts as history only if it has saved exercises.
           loads.push(days.length > 0 ? calculateWeekLoad(days, selectedAthlete).total : null);
         }
-        if (!cancelled) setPreviousWeekLoads(loads);
+        if (!cancelled) {
+          setPreviousWeekLoads(loads);
+          setPreviousWeeks(weeks);
+        }
       } catch (err) {
         console.error('Error fetching previous weeks:', err);
         if (!cancelled) setPreviousWeekLoads([]);
@@ -1335,6 +1344,17 @@ export default function TrackFieldPlanner() {
     });
     return map;
   }, [schedule, calculateDayVolume, selectedAthlete]);
+
+  // Coach-only week checks (never in preview, print, export or the athlete portal).
+  const weekCheck = useMemo(
+    () => checkWeek({
+      days: DAYS_OF_WEEK.map((day) => ({ title: dayTitles[day] || '', drills: schedule[day] || [] })),
+      history: previousWeeks,
+      athlete: selectedAthlete,
+      weekStart: weekStartDateStr,
+    }),
+    [schedule, dayTitles, previousWeeks, selectedAthlete, weekStartDateStr]
+  );
 
   const handleSaveProgramBlock = async () => {
     if (!createProgramModal.name.trim()) return;
@@ -4713,6 +4733,10 @@ export default function TrackFieldPlanner() {
               </div>
             </div>
           </div>
+
+          {!isPreviewMode && (
+            <ProgramChecks key={`${selectedAthleteId}|${weekStartDateStr}|${isMobileView}`} {...weekCheck} defaultOpen={!isMobileView} />
+          )}
 
           <div
             className={`flex h-full p-2 md:p-4 gap-3.5 print-stacked-layout print:grid print:grid-cols-2 print:gap-x-12 print:gap-y-6 print:p-4 ${
