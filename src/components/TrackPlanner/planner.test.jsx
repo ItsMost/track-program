@@ -180,3 +180,70 @@ test('an earlier message does not cut a later one short', async () => {
   await wait(1500);
   expect(screen.queryByText('Full week copied')).not.toBeNull();
 }, 10000);
+
+const openDrill = async (d) => {
+  fake.current.day(A, SAT).drills = [d];
+  render(<TrackFieldPlanner />);
+  fireEvent.click((await screen.findAllByTitle('Edit Parameters'))[0]);
+};
+const saved = () => fake.current.day(A, SAT).drills[0];
+const saveDrill = () => fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+
+test('a hold is written in separate fields', async () => {
+  await openDrill({ id: 'iso', title: 'Calf Iso', type: 'isometric_overcoming', sets: '5', reps: '30', unit: 'sec', rest: '2m' });
+  expect(screen.getByLabelText('Hold (seconds)').value).toBe('30');
+  fireEvent.change(screen.getByLabelText('Reps per set'), { target: { value: '4' } });
+  fireEvent.change(screen.getByLabelText('Hold (seconds)'), { target: { value: '3' } });
+  fireEvent.change(screen.getByLabelText('Rest between reps (s)'), { target: { value: '3' } });
+  fireEvent.change(screen.getByLabelText('Knee angle (°)'), { target: { value: '0' } });
+  expect(screen.getByText(/60 s under tension/)).toBeTruthy();
+  saveDrill();
+  await waitFor(() => expect(saved()).toMatchObject({ sets: '5', reps: '4', holdSec: '3', unit: 'sec', rest: '3s / 2m', kneeAngle: '0' }), { timeout: 3000 });
+});
+
+test('changing the effort unit does not turn a hold into reps', async () => {
+  await openDrill({ id: 'iso', title: 'Wall Sit', type: 'isometric_yielding', sets: '3', reps: '30', unit: 'sec', percentage: 60 });
+  fireEvent.change(screen.getByDisplayValue('%'), { target: { value: 'BW' } });
+  saveDrill();
+  await waitFor(() => expect(saved()).toMatchObject({ reps: '1', holdSec: '30', unit: 'sec', intensityUnit: 'BW' }), { timeout: 3000 });
+});
+
+test('editing a plank keeps its seconds', async () => {
+  await openDrill({ id: 'pl', title: 'Copenhagen Plank', type: 'core_anti_rotation', sets: '2', reps: '20', unit: 'sec' });
+  fireEvent.change(screen.getByLabelText('Hold (seconds)'), { target: { value: '25' } });
+  saveDrill();
+  await waitFor(() => expect(saved()).toMatchObject({ reps: '1', holdSec: '25', unit: 'sec' }), { timeout: 3000 });
+});
+
+test('moving a hold to a strength category returns it to reps', async () => {
+  await openDrill({ id: 'iso', title: 'Calf Iso', type: 'isometric_overcoming', sets: '5', reps: '4', holdSec: '3', unit: 'sec' });
+  fireEvent.change(screen.getByDisplayValue('Isometric (Stability)'), { target: { value: 'strength' } });
+  expect(screen.queryByLabelText('Hold (seconds)')).toBeNull();
+  saveDrill();
+  await waitFor(() => expect(saved()).toMatchObject({ type: 'strength_single_leg', reps: '4', unit: 'reps' }), { timeout: 3000 });
+  expect(saved()).not.toHaveProperty('holdSec');
+});
+
+test('the card tells the coach when hold seconds are missing', async () => {
+  fake.current.day(A, SAT).drills = [{ id: 'iso', title: 'Overcoming Iso Calf Push', type: 'isometric_overcoming', sets: '5', reps: '4', unit: 'reps' }];
+  render(<TrackFieldPlanner />);
+  expect(await screen.findByText('Hold seconds missing')).toBeTruthy();
+});
+
+test('a library hold keeps reps and seconds, and opens again in separate fields', async () => {
+  fake.current.db.tables.track_library_drills = [{ id: 'lib1', title: 'Lib Iso', type: 'isometric_overcoming', sets: '5', reps: '30', unit: 'sec', rest: '2m' },
+    // fewer than 100 drills would make the planner reload its starter library
+    ...Array.from({ length: 100 }, (_, i) => ({ id: 'x' + i, title: 'Run ' + i, type: 'tempo_extensive', reps: '1' }))];
+  render(<TrackFieldPlanner />);
+  fireEvent.click((await screen.findAllByTitle('Toggle Exercise Library'))[0]);
+  await screen.findAllByText('Lib Iso');
+  fireEvent.click(screen.getAllByTitle('Edit')[0]);
+  fireEvent.change(screen.getByLabelText('Reps per set'), { target: { value: '4' } });
+  fireEvent.change(screen.getByLabelText('Hold (seconds)'), { target: { value: '3' } });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save Changes' })); });
+  const lib = () => fake.current.db.tables.track_library_drills[0];
+  await waitFor(() => expect(lib()).toMatchObject({ reps: '4x3s', unit: 'sec' }));
+  expect(lib()).not.toHaveProperty('holdSec');
+  fireEvent.click(screen.getAllByTitle('Edit')[0]);
+  expect(screen.getByLabelText('Hold (seconds)').value).toBe('3');
+});

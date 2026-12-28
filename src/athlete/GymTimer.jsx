@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BellOff, Check, ChevronDown, Flag, Loader2, Pause, Play, RotateCcw, SkipForward, X } from 'lucide-react';
-import { buildGymSteps, estimateRemainingSec, formatSeconds, isUsableProgress, stepsSignature, summarizeExercises } from './gymTimer';
+import { buildGymSteps, estimateRemainingSec, formatSeconds, holdAt, holdSegments, isUsableProgress, stepsSignature, summarizeExercises } from './gymTimer';
 import { clearProgress, readProgress, writeProgress } from './sessionProgress';
 import { submitCheckin } from './api';
 import ThemeToggle from './ThemeToggle.jsx';
@@ -71,6 +71,23 @@ function useAlarm() {
     try { navigator.vibrate?.([300, 120, 300, 120, 300]); } catch { /* no vibration */ }
   };
 
+  // One short beep for the start and end of a hold.
+  const beep = (frequency) => {
+    const ctx = ctxRef.current;
+    if (ctx) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'square';
+      osc.frequency.value = frequency;
+      gain.gain.setValueAtTime(0.5, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.25);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.26);
+    }
+    try { navigator.vibrate?.(200); } catch { /* no vibration */ }
+  };
+
   const stop = () => {
     clearInterval(timerRef.current);
     timerRef.current = null;
@@ -99,7 +116,7 @@ function useAlarm() {
     return () => document.removeEventListener('pointerdown', onTap);
   }, [ringing]);
 
-  return { unlock, start, stop, ringing };
+  return { unlock, start, stop, beep, ringing };
 }
 
 export default function GymTimer({ code, date, today, drills, athlete, onExit }) {
@@ -120,6 +137,7 @@ export default function GymTimer({ code, date, today, drills, athlete, onExit })
   const [finishMinutes, setFinishMinutes] = useState(0);
   const [openKey, setOpenKey] = useState(null);
   const [now, setNow] = useState(Date.now());
+  const [holdStartedAt, setHoldStartedAt] = useState(null); // countdown of the current set
   const alarm = useAlarm();
   const unlock = alarm.unlock;
 
@@ -156,6 +174,7 @@ export default function GymTimer({ code, date, today, drills, athlete, onExit })
   };
 
   const goNext = () => {
+    setHoldStartedAt(null);
     if (index + 1 >= steps.length) {
       finish();
     } else {
@@ -203,12 +222,13 @@ export default function GymTimer({ code, date, today, drills, athlete, onExit })
     setPhase(s.phase);
   };
 
-  const doneSet = () => {
+  const doneSet = (endedAt = Date.now()) => {
     unlock();
+    setHoldStartedAt(null);
     setDone((d) => (d.includes(index) ? d : [...d, index]));
     const rest = steps[index].restAfterSec;
     if (rest > 0 && index + 1 < steps.length) {
-      setRestEndsAt(Date.now() + rest * 1000);
+      setRestEndsAt(endedAt + rest * 1000);
       setNow(Date.now());
       setPausedLeft(null);
       setPhase('rest');
@@ -216,6 +236,30 @@ export default function GymTimer({ code, date, today, drills, athlete, onExit })
       goNext();
     }
   };
+
+  // The countdown follows the clock, so a locked screen does not stretch it.
+  const holdPlan = steps[index]?.hold;
+  const segments = useMemo(() => (holdPlan ? holdSegments(holdPlan) : []), [holdPlan]);
+  const counting = phase === 'work' && holdStartedAt !== null;
+  const segment = counting ? holdAt(segments, Math.max(0, now - holdStartedAt) / 1000) : null;
+  const segmentIndex = segment ? segment.index : -1;
+
+  const startHold = () => {
+    unlock();
+    setHoldStartedAt(Date.now());
+    setNow(Date.now());
+  };
+
+  useEffect(() => {
+    if (!counting) return;
+    if (segmentIndex === -1) {
+      alarm.beep(700);
+      doneSet(holdStartedAt + segments.reduce((sum, s) => sum + s.sec, 0) * 1000);
+    } else if (segmentIndex > 0) {
+      alarm.beep(segments[segmentIndex].kind === 'hold' ? 1200 : 700);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [counting, segmentIndex]);
 
   const togglePause = () => {
     if (pausedLeft === null) {
@@ -346,11 +390,17 @@ export default function GymTimer({ code, date, today, drills, athlete, onExit })
             <p className="mt-1 text-base text-slate-600 dark:text-slate-300 tabular-nums">Set {step.setNumber} of {step.totalSets}</p>
           </div>
           <div className="grid grid-cols-2 gap-2">
-            <Stat label="Reps" value={step.reps || '–'} />
+            <Stat label={step.hold ? 'Hold' : 'Reps'} value={step.reps || '–'} />
             <Stat label="Load" value={step.load || '–'} />
           </div>
           {step.notes && <p dir="auto" className="text-sm leading-relaxed text-slate-600 dark:text-slate-300 border-l-2 border-orange-400 pl-3">{step.notes}</p>}
-          <button type="button" onClick={doneSet} className="w-full py-5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-lg font-semibold flex items-center justify-center gap-2">
+          {segment && <HoldCountdown segment={segment} plan={step.hold} onStop={() => setHoldStartedAt(null)} />}
+          {step.hold && !segment && (
+            <button type="button" onClick={startHold} className="w-full py-5 rounded-2xl bg-orange-500 hover:bg-orange-600 text-white text-lg font-semibold flex items-center justify-center gap-2">
+              <Play className="w-6 h-6" /> Start hold
+            </button>
+          )}
+          <button type="button" onClick={() => doneSet()} className="w-full py-5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-lg font-semibold flex items-center justify-center gap-2">
             <Check className="w-6 h-6" /> Done set
           </button>
           <button type="button" onClick={goNext} className="w-full py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-medium flex items-center justify-center gap-1.5">
@@ -442,6 +492,22 @@ function ExerciseList({ exercises, openKey, onToggle }) {
         );
       })}
     </ol>
+  );
+}
+
+const HOLD_LABEL = { ready: 'Get ready', rest: 'Relax', switch: 'Switch side' };
+
+function HoldCountdown({ segment, plan, onStop }) {
+  const holding = segment.kind === 'hold';
+  return (
+    <div className={`rounded-2xl p-5 text-center space-y-3 text-white ${holding ? 'bg-rose-600' : 'bg-slate-700'}`}>
+      <p className="text-base font-semibold" aria-live="assertive">
+        {holding ? `Hold ${segment.rep} of ${plan.reps}` : HOLD_LABEL[segment.kind]}
+      </p>
+      <p className="text-8xl font-semibold tabular-nums leading-none">{segment.left}</p>
+      {plan.sides > 1 && <p className="text-sm font-medium">Side {segment.side} of {plan.sides}</p>}
+      <button type="button" onClick={onStop} className="px-5 py-2.5 rounded-xl bg-white/20 hover:bg-white/30 text-sm font-semibold">Stop</button>
+    </div>
   );
 }
 

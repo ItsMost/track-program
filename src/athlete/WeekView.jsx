@@ -3,7 +3,9 @@ import { ChevronLeft, ChevronRight, Loader2, Play } from 'lucide-react';
 import { getMyDrillResults, getMyWeek } from './api';
 import DrillResult from './DrillResult.jsx';
 import { addDays, dayName, shortDate, weekDays } from './cairoDate';
-import { dayHasGym, parseRest, PROGRESS_MAX_AGE_MS } from './gymTimer';
+import { getHold } from '../data/loadModel.js';
+import { holdText } from '../data/holds.js';
+import { dayHasGym, kneeLabel, parseRest, PROGRESS_MAX_AGE_MS } from './gymTimer';
 import { readProgress } from './sessionProgress';
 import ExerciseName from './ExerciseName.jsx';
 
@@ -12,6 +14,8 @@ const prescription = (d) => {
   const reps = String(d.reps ?? '').trim();
   const dist = String(d.distance ?? '').trim();
   const unit = String(d.unit || '').toLowerCase();
+  const hold = getHold(d);
+  if (hold) return [sets, holdText(hold)].filter(Boolean).join(' × ') + (kneeLabel(d) ? ` · ${kneeLabel(d)}` : '');
   const parts = [];
   if (sets) parts.push(sets);
   if (reps) parts.push(unit === 'sec' ? `${reps} s` : reps);
@@ -30,6 +34,7 @@ const intensity = (d) => {
   const pct = parseFloat(d.percentage);
   if (!(pct > 0)) return '';
   if (unit === 'x BW') return `${pct}x BW`;
+  if (getHold(d)) return `${pct}% effort`;
   const base = String(d.type || '').split('_')[0];
   return ['speed', 'tempo', 'endurance', 'anaerobic'].includes(base) ? `${pct}% speed` : `${pct}%`;
 };

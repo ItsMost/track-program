@@ -56,7 +56,10 @@ import TodayPage, { ColorChip } from '../Readiness/TodayPage.jsx';
 import { fetchReadiness, fetchOverrides, fetchDrillResults, readinessFor, weeklySrpe, markCommentSeen, isoAdd } from '../Readiness/coachReadiness.js';
 import { INITIAL_ATHLETES, INITIAL_LIBRARY, DEFAULT_800M_PROGRAM, DEFAULT_6WEEK_800M_PROGRAM, DEFAULT_LONG_JUMP_PROGRAM, DEFAULT_TRIPLE_JUMP_PROGRAM } from '../../data/constants.js';
 import { supabase, isRealSupabase } from '../../supabaseClient.js';
-import { getRunningLoadProfile, calculateSessionBiometrics, checkHighLowCNSPattern, isCoreOrAccessory, getWeekLoadStatus, calculateWeekLoad, getBuildUpMeters, INTENSITY_BANDS, emptyMeterBands, addMeterBands, weightedMeters, classifyContactIntensity, CONTACT_BANDS, getContactsPerRep, isPerSideDrill } from '../../data/loadModel.js';
+import { getRunningLoadProfile, calculateSessionBiometrics, checkHighLowCNSPattern, isCoreOrAccessory, getWeekLoadStatus, calculateWeekLoad, getBuildUpMeters, INTENSITY_BANDS, emptyMeterBands, addMeterBands, weightedMeters, classifyContactIntensity, CONTACT_BANDS, getContactsPerRep, isPerSideDrill, getHold } from '../../data/loadModel.js';
+import { fromLibraryReps, holdText, toHoldDrill, toLibraryReps, toRepsDrill } from '../../data/holds.js';
+import { kneeLabel } from '../../athlete/gymTimer.js';
+import HoldFields from './HoldFields.jsx';
 
 // 1. Updated Track & Field Specific Categories
 const EXERCISE_CATEGORIES = {
@@ -189,7 +192,9 @@ const RUN_BASES = ['speed', 'tempo', 'endurance', 'anaerobic'];
 const isRunForm = (type) => RUN_BASES.includes(getBaseCategory(type));
 const isContactForm = (type) =>
   ['plyometrics', 'long_jump', 'triple_jump'].includes(getBaseCategory(type));
-const isDurationForm = (type) => getBaseCategory(type) === 'isometric';
+// Isometrics always use the hold fields; other gym and core work when it is timed.
+const isHoldForm = (drill) => getBaseCategory(drill?.type) === 'isometric' || !!getHold(drill);
+const canBeHold = (type) => ['core', 'strength', 'mobility'].includes(getBaseCategory(type));
 
 const DAYS_OF_WEEK = [
   'Saturday',
@@ -1510,11 +1515,12 @@ export default function TrackFieldPlanner() {
     const drillData = {
       id: `drill-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
       title: drill.title || '',
-      details: drill.details || '',
+      // The library has no knee-angle or per-side columns: keep them in the notes.
+      details: [drill.details, getHold(drill)?.showSides && 'Each side.', kneeLabel(drill)].filter(Boolean).join(' '),
       type: drill.type || 'speed',
       percentage: drill.percentage && !isNaN(parseFloat(drill.percentage)) ? parseFloat(drill.percentage) : null,
       sets: drill.sets || '',
-      reps: drill.reps || '',
+      reps: toLibraryReps(drill),
       distance: drill.distance || '',
       rest: drill.rest || '',
       unit: drill.unit || 'meters',
@@ -2125,7 +2131,7 @@ export default function TrackFieldPlanner() {
     }
   };
   const handleEditLibraryDrill = (drill) => {
-    setAddExerciseModal({
+    setAddExerciseModal(fromLibraryReps({
       isOpen: true,
       id: drill.id,
       title: drill.title || '',
@@ -2140,7 +2146,7 @@ export default function TrackFieldPlanner() {
       targetVelocity: drill.targetVelocity || '',
       peakVelocity: drill.peakVelocity || '',
       velocityLoss: drill.velocityLoss || '10%',
-    });
+    }));
   };
   const handleDeleteLibraryTemplate = async (id) => {
     const { error } = await supabase
@@ -2168,7 +2174,7 @@ export default function TrackFieldPlanner() {
         ? parseFloat(addExerciseModal.percentage)
         : null,
       sets: addExerciseModal.sets || '',
-      reps: addExerciseModal.reps || '',
+      reps: toLibraryReps(addExerciseModal),
       distance: addExerciseModal.distance || '',
       rest: addExerciseModal.rest || '',
       unit: addExerciseModal.unit || 'meters',
@@ -3307,7 +3313,7 @@ export default function TrackFieldPlanner() {
                       setDayDrillModal({
                         ...dayDrillModal,
                         drill: {
-                          ...dayDrillModal.drill,
+                          ...(newUnit === 'sec' ? dayDrillModal.drill : toRepsDrill(dayDrillModal.drill, newUnit)),
                           type: newType,
                           unit: newUnit,
                           intensityUnit: newIntensityUnit
@@ -3414,7 +3420,10 @@ export default function TrackFieldPlanner() {
                           const val = e.target.value;
                           setDayDrillModal({
                             ...dayDrillModal,
-                            drill: {
+                            drill: isHoldForm(dayDrillModal.drill) ? {
+                              ...toHoldDrill(dayDrillModal.drill),
+                              intensityUnit: val,
+                            } : {
                               ...dayDrillModal.drill,
                               intensityUnit: val,
                               unit: val === 'x BW' ? 'x BW' : (val === 'BW' ? 'BW' : 'reps')
@@ -3555,31 +3564,7 @@ export default function TrackFieldPlanner() {
                   );
                 })()}
 
-                {isDurationForm(dayDrillModal.drill.type) && (
-                  <div className="flex-1">
-                    <label className="block text-xs font-bold text-slate-500 mb-1.5 uppercase">
-                      Duration (Seconds)
-                    </label>
-                    <input
-                      type="text"
-                      value={dayDrillModal.drill.reps || ''}
-                      onChange={(e) =>
-                        setDayDrillModal({
-                          ...dayDrillModal,
-                          drill: {
-                            ...dayDrillModal.drill,
-                            reps: e.target.value,
-                            unit: 'sec'
-                          },
-                        })
-                      }
-                      placeholder="e.g. 30"
-                      className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 dark:text-white font-medium text-sm outline-none focus:ring-2 focus:ring-blue-500"
-                    />
-                  </div>
-                )}
-
-                {!isRunForm(dayDrillModal.drill.type) && !isDurationForm(dayDrillModal.drill.type) && (
+                {!isRunForm(dayDrillModal.drill.type) && !isHoldForm(dayDrillModal.drill) && (
                   <div className="flex-1">
                     <label className="block text-xs font-bold text-slate-500 mb-1.5 uppercase">
                       {isContactForm(dayDrillModal.drill.type) ? 'Contacts / Jumps' : 'Reps'}
@@ -3654,7 +3639,7 @@ export default function TrackFieldPlanner() {
                   </div>
                 )}
 
-                {!isRunForm(dayDrillModal.drill.type) && (
+                {!isRunForm(dayDrillModal.drill.type) && !isHoldForm(dayDrillModal.drill) && (
                   <div className="flex-1">
                     <label className="block text-xs font-bold text-slate-500 mb-1.5 uppercase">
                       Rest
@@ -3674,6 +3659,26 @@ export default function TrackFieldPlanner() {
                   </div>
                 )}
               </div>
+
+              {canBeHold(dayDrillModal.drill.type) && (
+                <label className="flex items-center gap-2 text-sm font-medium text-slate-600 dark:text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={isHoldForm(dayDrillModal.drill)}
+                    onChange={(e) =>
+                      setDayDrillModal({
+                        ...dayDrillModal,
+                        drill: e.target.checked ? toHoldDrill(dayDrillModal.drill) : toRepsDrill(dayDrillModal.drill, 'reps'),
+                      })
+                    }
+                  />
+                  Timed hold (seconds)
+                </label>
+              )}
+
+              {isHoldForm(dayDrillModal.drill) && (
+                <HoldFields drill={dayDrillModal.drill} onChange={(drill) => setDayDrillModal({ ...dayDrillModal, drill })} />
+              )}
 
               {isRunForm(dayDrillModal.drill.type) && (
                 <div className="flex gap-2 sm:gap-3">
@@ -4247,7 +4252,7 @@ export default function TrackFieldPlanner() {
                     }
 
                     setAddExerciseModal({ 
-                      ...addExerciseModal, 
+                      ...(defaultUnit === 'sec' ? addExerciseModal : toRepsDrill(addExerciseModal, defaultUnit)),
                       type: newType,
                       unit: defaultUnit,
                       intensityUnit: defaultIntensityUnit
@@ -4303,6 +4308,11 @@ export default function TrackFieldPlanner() {
                 </div>
 
                 {/* Reps */}
+                {isHoldForm(addExerciseModal) ? (
+                  <div className="col-span-2">
+                    <HoldFields library drill={addExerciseModal} onChange={(drill) => setAddExerciseModal(drill)} />
+                  </div>
+                ) : (
                 <div>
                   <label className="block text-xs font-bold text-slate-500 mb-1.5 uppercase">
                     {isContactForm(addExerciseModal.type) ? 'Contacts / Jumps' : 'Reps'}
@@ -4315,6 +4325,7 @@ export default function TrackFieldPlanner() {
                     className="w-full px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-white font-medium outline-none focus:ring-2 focus:ring-orange-500 transition-all text-sm"
                   />
                 </div>
+                )}
 
                 {/* Distance (Only visible if speed or relevant) */}
                 {isRunForm(addExerciseModal.type) && (
@@ -4435,7 +4446,7 @@ export default function TrackFieldPlanner() {
                       />
                     </div>
                   </>
-                ) : (
+                ) : isHoldForm(addExerciseModal) ? null : (
                   <div>
                     <label className="block text-xs font-bold text-slate-500 mb-1.5 uppercase">Rest Interval</label>
                     <input
@@ -5385,7 +5396,7 @@ export default function TrackFieldPlanner() {
                   )}
                   {drill.reps && !isSpeed && (
                     <span style={{ fontSize: '8px', fontWeight: 'bold', color: '#334155', backgroundColor: '#e2e8f0', padding: '1px 5px', borderRadius: '4px' }}>
-                      {drill.reps} {drill.unit || 'reps'}
+                      {getHold(drill) ? holdText(getHold(drill)) : `${drill.reps} ${drill.unit || 'reps'}`}
                     </span>
                   )}
                   {drill.distance && isSpeed && (

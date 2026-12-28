@@ -13,7 +13,9 @@ import {
   Target,
   Activity
 } from 'lucide-react';
-import { calculateRunningLoad, getBuildUpMeters, getBuildUpIntensity, PACE_SEGMENTS, SEGMENT_STRUCTURE, isCoreOrAccessory } from '../../data/loadModel.js';
+import { calculateRunningLoad, getBuildUpMeters, getBuildUpIntensity, PACE_SEGMENTS, SEGMENT_STRUCTURE, isCoreOrAccessory, getHold } from '../../data/loadModel.js';
+import { holdText } from '../../data/holds.js';
+import { kneeLabel } from '../../athlete/gymTimer.js';
 import { resolveLiftMax } from '../../data/liftMapping';
 import { paceSources, describeSource } from '../../data/speedTests.js';
 
@@ -440,10 +442,13 @@ const TimelineCard = memo(function TimelineCard({
     onCopy(drill);
   };
 
+  const hold = getHold(drill);
+
   const renderParameters = () => {
     if (SEGMENT_STRUCTURE[drill.title]) {
       return SEGMENT_STRUCTURE[drill.title];
     }
+    if (hold) return [[drill.sets, holdText(hold)].filter(Boolean).join(' × '), kneeLabel(drill)].filter(Boolean).join(' · ');
     const params = [];
     if (baseCategory === 'speed' || baseCategory === 'endurance' || baseCategory === 'tempo' || baseCategory === 'anaerobic') {
       const parts = [];
@@ -588,6 +593,12 @@ const TimelineCard = memo(function TimelineCard({
           {renderParameters() && (
             <span className="tl-num text-[13px] leading-[1.35] text-slate-700 dark:text-slate-200 font-semibold">
               {renderParameters()}
+            </span>
+          )}
+
+          {hold?.missing && !isPreviewMode && (
+            <span className="px-1.5 rounded-md bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300 text-[11px] leading-[1.6] font-semibold">
+              Hold seconds missing
             </span>
           )}
 
