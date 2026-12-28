@@ -533,12 +533,12 @@ function FinishForm({ code, date, today, minutes, onExit }) {
     setSaving(true);
     setError('');
     try {
-      await submitCheckin(code, saveDate, {
+      const data = await submitCheckin(code, saveDate, {
         session_rpe: rpe,
         session_minutes: Number(mins) || undefined,
         athlete_note: note.trim() || undefined,
       });
-      onExit(true);
+      onExit(data?.queued ? 'kept' : true);
     } catch (e) {
       setError(e.message);
       setSaving(false);
