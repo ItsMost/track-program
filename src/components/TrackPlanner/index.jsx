@@ -50,6 +50,8 @@ import AthleteProfileModal from './AthleteProfileModal.jsx';
 import { fetchAthleteTests } from './testsApi.js';
 import { paceSources } from '../../data/speedTests.js';
 import { checkSprintDay } from '../../data/dayChecks.js';
+import { createDaySaver, isSameDay } from '../../data/daySaver.js';
+import SaveStatus from './SaveStatus.jsx';
 import TodayPage, { ColorChip } from '../Readiness/TodayPage.jsx';
 import { fetchReadiness, fetchOverrides, fetchDrillResults, readinessFor, weeklySrpe, markCommentSeen, isoAdd } from '../Readiness/coachReadiness.js';
 import { INITIAL_ATHLETES, INITIAL_LIBRARY, DEFAULT_800M_PROGRAM, DEFAULT_6WEEK_800M_PROGRAM, DEFAULT_LONG_JUMP_PROGRAM, DEFAULT_TRIPLE_JUMP_PROGRAM } from '../../data/constants.js';
@@ -208,10 +210,34 @@ const JS_DAYS = [
   'Saturday',
 ];
 
+// The week on screen, so a page the phone closed in the background reopens on
+// it. Kept for this tab only, and only for half a day.
+const OPEN_DATE_KEY = 'plannerOpenDate';
+const OPEN_DATE_MAX_MS = 12 * 60 * 60 * 1000;
+const rememberedDate = () => {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(OPEN_DATE_KEY));
+    if (saved && Date.now() - saved.at < OPEN_DATE_MAX_MS) return new Date(saved.date);
+  } catch {
+    // No usable saved date.
+  }
+  return new Date();
+};
+
 export default function TrackFieldPlanner() {
   const [isDarkMode, setIsDarkMode] = useState(false);
   const [isMobileView, setIsMobileView] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
+  // Set when the athletes or the week could not be read; nothing is editable then.
+  const [loadError, setLoadError] = useState(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const retryLoad = () => {
+    setLoadError(null);
+    setIsLoading(true);
+    setLoadAttempt((n) => n + 1);
+  };
+  const [saveState, setSaveState] = useState({ unsaved: [], conflicts: [] });
+  const [saver] = useState(() => createDaySaver({ supabase, onChange: setSaveState }));
 
   const [athletes, setAthletes] = useState([]);
   const [selectedAthleteId, setSelectedAthleteId] = useState(
@@ -229,7 +255,7 @@ export default function TrackFieldPlanner() {
   const [isAthleteDropdownOpen, setIsAthleteDropdownOpen] = useState(false);
   const [athleteSearch, setAthleteSearch] = useState('');
 
-  const [currentDate, setCurrentDate] = useState(new Date());
+  const [currentDate, setCurrentDate] = useState(rememberedDate);
 
   const [schedule, setSchedule] = useState(() => {
     const init = {};
@@ -325,9 +351,11 @@ export default function TrackFieldPlanner() {
   // the acute:chronic week label.
   const [previousWeekLoads, setPreviousWeekLoads] = useState([]);
 
+  const toastTimer = useRef(null);
   const handleToast = (msg) => {
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3000);
+    clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToastMessage(null), 3000);
   };
 
   useEffect(() => {
@@ -412,6 +440,30 @@ export default function TrackFieldPlanner() {
   };
   const weekDatesFull = getDatesForWeek();
   const weekDates = weekDatesFull.map((d) => d.getDate());
+  const weekDateStrs = weekDatesFull.map(getDbDateStr);
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(OPEN_DATE_KEY, JSON.stringify({ date: currentDate.getTime(), at: Date.now() }));
+    } catch {
+      // Storage blocked: the planner just reopens on today.
+    }
+  }, [currentDate]);
+
+  // Put days ({ 'YYYY-MM-DD': { title, drills } }) of the open week on screen
+  // and restart undo from there.
+  const showWeek = (days) => {
+    const newSchedule = {};
+    const newTitles = {};
+    DAYS_OF_WEEK.forEach((day, i) => {
+      newSchedule[day] = days[weekDateStrs[i]]?.drills || [];
+      newTitles[day] = days[weekDateStrs[i]]?.title || '';
+    });
+    setSchedule(newSchedule);
+    setDayTitles(newTitles);
+    setHistory([JSON.parse(JSON.stringify({ schedule: newSchedule, titles: newTitles }))]);
+    setHistoryIndex(0);
+  };
 
   const pushToHistory = (newSchedule, newTitles) => {
     const newState = {
@@ -545,12 +597,12 @@ export default function TrackFieldPlanner() {
         }
       } catch (err) {
         console.error("Error in fetchAthletes:", err);
-        handleToast(`Athletes Error: ${err.message || err}`);
+        setLoadError(err.message || String(err));
         setIsLoading(false);
       }
     };
     fetchAthletes();
-  }, []);
+  }, [loadAttempt]);
 
   useEffect(() => {
     if (selectedAthleteId)
@@ -726,43 +778,14 @@ export default function TrackFieldPlanner() {
       setIsLoading(true);
       try {
         // Make sure edits from the previous view are written before reading.
-        await flushAllSaves();
+        await saver.flushAll();
         if (cancelled) return;
-        const endStr = getDbDateStr(weekDatesFull[6]);
-        const { data } = await supabase
-          .from('track_athlete_workouts')
-          .select('*')
-          .eq('athlete_id', selectedAthleteId)
-          .gte('workout_date', weekStartDateStr)
-          .lte('workout_date', endStr);
+        const days = await saver.loadDays(selectedAthleteId, weekDateStrs);
         if (cancelled) return;
-        const newSchedule = {};
-        const newTitles = {};
-        DAYS_OF_WEEK.forEach((day) => {
-          newSchedule[day] = [];
-          newTitles[day] = '';
-        });
-        if (data) {
-          data.forEach((record) => {
-            const recordDate = new Date(record.workout_date);
-            const dayName = JS_DAYS[recordDate.getDay()];
-            if (dayName && DAYS_OF_WEEK.includes(dayName)) {
-              newSchedule[dayName] = record.drills || [];
-              newTitles[dayName] = record.workout_title || '';
-            }
-          });
-        }
-        setSchedule(newSchedule);
-        setDayTitles(newTitles);
-        setHistory([
-          {
-            schedule: JSON.parse(JSON.stringify(newSchedule)),
-            titles: JSON.parse(JSON.stringify(newTitles)),
-          },
-        ]);
-        setHistoryIndex(0);
+        showWeek(days);
       } catch (err) {
         console.error("Error in fetchWeekData:", err);
+        if (!cancelled) setLoadError(err.message);
       } finally {
         if (!cancelled) setIsLoading(false);
       }
@@ -772,7 +795,13 @@ export default function TrackFieldPlanner() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedAthleteId, weekStartDateStr]);
+  }, [selectedAthleteId, weekStartDateStr, loadAttempt]);
+
+  useEffect(() => {
+    if (!loadError) return undefined;
+    window.addEventListener('online', retryLoad);
+    return () => window.removeEventListener('online', retryLoad);
+  }, [loadError]);
 
   useEffect(() => {
     const fetchMonthData = async () => {
@@ -990,62 +1019,7 @@ export default function TrackFieldPlanner() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedAthleteId, weekStartDateStr]);
 
-  // ------------------------------------------------------------------
-  // Auto-save queue (per athlete + date)
-  // Previously every keystroke / edit fired its own upsert with no ordering,
-  // so an older request could land after a newer one and overwrite it
-  // (letters or whole exercises "disappearing"). Now:
-  //  - saves are debounced per day (only the latest state is written)
-  //  - writes for the same day are serialized (never out of order)
-  //  - a failed write is retried once
-  //  - pending writes are flushed before leaving the page
-  // ------------------------------------------------------------------
-  const saveQueueRef = useRef({});
-
-  const performUpsert = async (payload) => {
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const { error } = await supabase
-        .from('track_athlete_workouts')
-        .upsert(payload, { onConflict: 'athlete_id,workout_date' });
-      if (!error) return true;
-      if (attempt === 0) {
-        await new Promise((r) => setTimeout(r, 1000));
-      } else {
-        console.error('Supabase auto-save error:', error);
-        handleToast(`Database save failed: ${error.message}`);
-      }
-    }
-    return false;
-  };
-
-  const flushSave = (key) => {
-    const entry = saveQueueRef.current[key];
-    if (!entry) return Promise.resolve();
-    if (entry.timer) {
-      clearTimeout(entry.timer);
-      entry.timer = null;
-    }
-    if (!entry.payload) return entry.chain || Promise.resolve();
-    const payload = entry.payload;
-    entry.payload = null;
-    entry.chain = (entry.chain || Promise.resolve()).then(() => performUpsert(payload));
-    return entry.chain;
-  };
-
-  const flushAllSaves = () =>
-    Promise.all(Object.keys(saveQueueRef.current).map((k) => flushSave(k)));
-
-  // Drop a not-yet-sent save (used before deleting a day so a late save
-  // cannot resurrect it) and wait for any in-flight write to finish.
-  const cancelPendingSave = (athleteId, dateStr) => {
-    const entry = saveQueueRef.current[`${athleteId}|${dateStr}`];
-    if (!entry) return Promise.resolve();
-    if (entry.timer) clearTimeout(entry.timer);
-    entry.timer = null;
-    entry.payload = null;
-    return entry.chain || Promise.resolve();
-  };
-
+  // Saving (order, retries, conflicts with other devices) lives in data/daySaver.js.
   const autoSaveDay = useCallback((day, drillsToSave, titleToSave) => {
     if (!selectedAthleteId) return;
     const dateStr = getDbDateStr(weekDatesFull[DAYS_OF_WEEK.indexOf(day)]);
@@ -1053,33 +1027,54 @@ export default function TrackFieldPlanner() {
       titleToSave !== undefined ? titleToSave : dayTitles[day] || '';
     const finalDrills =
       drillsToSave !== undefined ? drillsToSave : schedule[day] || [];
-    const key = `${selectedAthleteId}|${dateStr}`;
-    const entry = saveQueueRef.current[key] || (saveQueueRef.current[key] = {});
-    entry.payload = {
-      athlete_id: selectedAthleteId,
-      workout_date: dateStr,
-      workout_title: finalTitle,
-      drills: finalDrills,
-    };
-    if (entry.timer) clearTimeout(entry.timer);
-    entry.timer = setTimeout(() => flushSave(key), 500);
+    saver.queue(selectedAthleteId, dateStr, { title: finalTitle, drills: finalDrills });
   }, [selectedAthleteId, weekDatesFull, dayTitles, schedule]);
 
-  // Flush pending saves when the tab is closed / reloaded.
+  // Send pending edits when the page is hidden, closed or back online. Phones
+  // close pages without beforeunload, so pagehide / visibilitychange matter.
   useEffect(() => {
+    saver.start();
+    const flush = () => saver.flushAll();
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') flush();
+    };
     const onBeforeUnload = (e) => {
-      const keys = Object.keys(saveQueueRef.current).filter(
-        (k) => saveQueueRef.current[k].payload
-      );
-      if (keys.length === 0) return;
-      keys.forEach((k) => flushSave(k));
+      if (!saver.hasUnsaved()) return;
+      flush();
       e.preventDefault();
       e.returnValue = '';
     };
+    window.addEventListener('online', flush);
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('beforeunload', onBeforeUnload);
-    return () => window.removeEventListener('beforeunload', onBeforeUnload);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    return () => {
+      window.removeEventListener('online', flush);
+      window.removeEventListener('pagehide', flush);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      flush();
+      saver.stop();
+    };
+  }, [saver]);
+
+  const handleResolveConflict = async (conflict, choice) => {
+    const newer = await saver.resolve(conflict.key, choice);
+    const index = weekDateStrs.indexOf(conflict.date);
+    if (!newer || conflict.athleteId !== selectedAthleteId || index === -1) return;
+    showWeek({
+      ...Object.fromEntries(DAYS_OF_WEEK.map((day, i) => [weekDateStrs[i], { title: dayTitles[day], drills: schedule[day] }])),
+      [conflict.date]: newer,
+    });
+  };
+
+  // Undo / redo: save only the days that differ from what is on screen.
+  const saveChangedDays = (target) =>
+    DAYS_OF_WEEK.forEach((day) => {
+      const now = { title: dayTitles[day] || '', drills: schedule[day] || [] };
+      const next = { title: target.titles[day] || '', drills: target.schedule[day] || [] };
+      if (!isSameDay(now, next)) autoSaveDay(day, next.drills, next.title);
+    });
 
   const handleUndo = () => {
     if (historyIndex > 0) {
@@ -1088,9 +1083,7 @@ export default function TrackFieldPlanner() {
       setSchedule(prevState.schedule);
       setDayTitles(prevState.titles);
       setHistoryIndex(newIndex);
-      DAYS_OF_WEEK.forEach((day) =>
-        autoSaveDay(day, prevState.schedule[day], prevState.titles[day])
-      );
+      saveChangedDays(prevState);
       handleToast('Undo successful');
     }
   };
@@ -1101,9 +1094,7 @@ export default function TrackFieldPlanner() {
       setSchedule(nextState.schedule);
       setDayTitles(nextState.titles);
       setHistoryIndex(newIndex);
-      DAYS_OF_WEEK.forEach((day) =>
-        autoSaveDay(day, nextState.schedule[day], nextState.titles[day])
-      );
+      saveChangedDays(nextState);
       handleToast('Redo successful');
     }
   };
@@ -1376,80 +1367,55 @@ export default function TrackFieldPlanner() {
     }
   };
 
+  // Dates of `count` weeks starting `offset` weeks after the open one.
+  const datesFrom = (offset, count) =>
+    Array.from({ length: count * 7 }, (_, i) => {
+      const d = new Date(currentWeekStart);
+      d.setDate(d.getDate() + offset * 7 + i);
+      return getDbDateStr(d);
+    });
+  const countFilled = (days) => Object.values(days).filter((d) => d.drills.length > 0).length;
+
   const handleApplyProgramBlock = async (program) => {
     if (!selectedAthleteId || !program.weeks || program.weeks.length === 0)
       return;
-    // Write pending edits, then warn if the block would overwrite existing days.
-    await flushAllSaves();
-    const blockEnd = new Date(currentWeekStart);
-    blockEnd.setDate(blockEnd.getDate() + program.weeks.length * 7 - 1);
-    const { data: existingRows } = await supabase
-      .from('track_athlete_workouts')
-      .select('workout_date, drills')
-      .eq('athlete_id', selectedAthleteId)
-      .gte('workout_date', weekStartDateStr)
-      .lte('workout_date', getDbDateStr(blockEnd));
-    const filledDays = (existingRows || []).filter(
-      (r) => Array.isArray(r.drills) && r.drills.length > 0
-    ).length;
-    if (
-      filledDays > 0 &&
-      !window.confirm(
-        `Warning: ${filledDays} day(s) in these ${program.weeks.length} week(s) already have exercises and will be OVERWRITTEN. Continue?`
-      )
-    ) {
-      return;
-    }
-    setIsLoading(true);
-    for (let i = 0; i < program.weeks.length; i++) {
-      const futureWeekStart = new Date(currentWeekStart);
-      futureWeekStart.setDate(futureWeekStart.getDate() + i * 7);
-      const weekTemplateObject = program.weeks[i].drills || {};
-      const targetBlockTitle = program.weeks[i].title || 'Block Workout';
-      for (let j = 0; j < DAYS_OF_WEEK.length; j++) {
-        const dayDate = new Date(futureWeekStart);
-        dayDate.setDate(dayDate.getDate() + j);
-        const clonedDrills = (weekTemplateObject[DAYS_OF_WEEK[j]] || []).map(
-          (drill, idx) => ({
+    try {
+      // Write pending edits, then warn if the block would overwrite existing days.
+      await saver.flushAll();
+      const dates = datesFrom(0, program.weeks.length);
+      const existing = await saver.peekDays(selectedAthleteId, dates);
+      const filledDays = countFilled(existing);
+      if (
+        filledDays > 0 &&
+        !window.confirm(
+          `Warning: ${filledDays} day(s) in these ${program.weeks.length} week(s) already have exercises and will be OVERWRITTEN. Continue?`
+        )
+      ) {
+        return;
+      }
+      setIsLoading(true);
+      const rows = dates.map((date, n) => {
+        const week = program.weeks[Math.floor(n / 7)];
+        const i = Math.floor(n / 7);
+        const j = n % 7;
+        return {
+          date,
+          title: week.title || 'Block Workout',
+          drills: (week.drills?.[DAYS_OF_WEEK[j]] || []).map((drill, idx) => ({
             ...drill,
             id: `block-${Date.now()}-${i}-${j}-${idx}`,
-          })
-        );
-        await supabase.from('track_athlete_workouts').upsert(
-          {
-            athlete_id: selectedAthleteId,
-            workout_date: getDbDateStr(dayDate),
-            workout_title: targetBlockTitle,
-            drills: clonedDrills,
-          },
-          { onConflict: 'athlete_id,workout_date' }
-        );
-      }
-    }
-    const { data } = await supabase
-      .from('track_athlete_workouts')
-      .select('*')
-      .eq('athlete_id', selectedAthleteId)
-      .gte('workout_date', weekStartDateStr)
-      .lte('workout_date', getDbDateStr(weekDatesFull[6]));
-    const newSchedule = {};
-    const newTitles = {};
-    DAYS_OF_WEEK.forEach((day) => {
-      newSchedule[day] = [];
-      newTitles[day] = '';
-    });
-    if (data)
-      data.forEach((record) => {
-        const dayName = JS_DAYS[new Date(record.workout_date).getDay()];
-        if (dayName) {
-          newSchedule[dayName] = record.drills || [];
-          newTitles[dayName] = record.workout_title || '';
-        }
+          })),
+        };
       });
-    setSchedule(newSchedule);
-    setDayTitles(newTitles);
-    setIsLoading(false);
-    handleToast('Block deployed successfully!');
+      await saver.replaceDays(selectedAthleteId, rows, existing);
+      showWeek(Object.fromEntries(rows.slice(0, 7).map((row) => [row.date, row])));
+      handleToast('Block deployed successfully!');
+    } catch (err) {
+      console.error('Error deploying block:', err);
+      handleToast(`Block not deployed: ${err.message}`);
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   const handleDeleteProgramBlock = async (id) => {
@@ -1670,89 +1636,43 @@ export default function TrackFieldPlanner() {
       }));
     }
 
-    try {
-      // Fetch existing drills first to prevent overwriting them with empty
-      const { data: existing } = await supabase
-        .from('track_athlete_workouts')
-        .select('drills')
-        .eq('athlete_id', selectedAthleteId)
-        .eq('workout_date', dateKeyStr)
-        .maybeSingle();
-
-      const existingDrills = existing?.drills || [];
-
-      // Now upsert
-      const { error } = await supabase.from('track_athlete_workouts').upsert(
-        {
-          athlete_id: selectedAthleteId,
-          workout_date: dateKeyStr,
-          workout_title: newTitle,
-          drills: existingDrills,
-        },
-        { onConflict: 'athlete_id,workout_date' }
+    if (dayIndex !== -1) {
+      const dayName = DAYS_OF_WEEK[dayIndex];
+      autoSaveDay(dayName, schedule[dayName], newTitle);
+    } else {
+      saver.queueTitle(selectedAthleteId, dateKeyStr, newTitle, (err) =>
+        handleToast(`Day title not saved: ${err.message}`)
       );
-
-      if (error) {
-        console.error("Error saving day title from month calendar:", error);
-      }
-    } catch (err) {
-      console.error("Exception saving day title from month calendar:", err);
     }
-  }, [selectedAthleteId, weekDatesFull, supabase]);
+  }, [selectedAthleteId, weekDatesFull, schedule, autoSaveDay, saver]);
 
   const confirmDelete = useCallback(async () => {
-    if (deleteConfirmation.type === 'week') {
-      const emptySchedule = DAYS_OF_WEEK.reduce(
-        (acc, day) => ({ ...acc, [day]: [] }),
-        {}
-      );
-      setSchedule(emptySchedule);
-      setDayTitles({});
-      pushToHistory(emptySchedule, {});
-
+    const { type, targetDay } = deleteConfirmation;
+    const days = type === 'week' ? DAYS_OF_WEEK : type === 'day' && targetDay ? [targetDay] : [];
+    setDeleteConfirmation({ isOpen: false, type: null, targetDay: null });
+    if (days.length === 0) return;
+    try {
       if (selectedAthleteId) {
-        for (const day of DAYS_OF_WEEK) {
-          const dateStr = getDbDateStr(weekDatesFull[DAYS_OF_WEEK.indexOf(day)]);
-          await cancelPendingSave(selectedAthleteId, dateStr);
-          await supabase
-            .from('track_athlete_workouts')
-            .delete()
-            .eq('athlete_id', selectedAthleteId)
-            .eq('workout_date', dateStr);
-        }
+        await saver.deleteDays(
+          selectedAthleteId,
+          days.map((day) => getDbDateStr(weekDatesFull[DAYS_OF_WEEK.indexOf(day)]))
+        );
       }
-      handleToast('Week cleared');
-    } else if (
-      deleteConfirmation.type === 'day' &&
-      deleteConfirmation.targetDay
-    ) {
-      const tDay = deleteConfirmation.targetDay;
-      const newSchedule = { ...schedule, [tDay]: [] };
-      const newTitles = { ...dayTitles, [tDay]: '' };
+      const newSchedule = { ...schedule };
+      const newTitles = { ...dayTitles };
+      days.forEach((day) => {
+        newSchedule[day] = [];
+        newTitles[day] = '';
+      });
       setSchedule(newSchedule);
       setDayTitles(newTitles);
       pushToHistory(newSchedule, newTitles);
-      
-      if (selectedAthleteId) {
-        const dateStr = getDbDateStr(weekDatesFull[DAYS_OF_WEEK.indexOf(tDay)]);
-        await cancelPendingSave(selectedAthleteId, dateStr);
-        const { error } = await supabase
-          .from('track_athlete_workouts')
-          .delete()
-          .eq('athlete_id', selectedAthleteId)
-          .eq('workout_date', dateStr);
-        if (error) {
-          console.error("Supabase day delete error:", error);
-          handleToast(`Failed to delete day from cloud: ${error.message}`);
-        } else {
-          handleToast(`${tDay} cleared from database and state`);
-        }
-      } else {
-        handleToast(`${tDay} cleared`);
-      }
+      handleToast(type === 'week' ? 'Week cleared' : `${targetDay} cleared`);
+    } catch (err) {
+      console.error('Error clearing days:', err);
+      handleToast(`Not cleared: ${err.message}`);
     }
-    setDeleteConfirmation({ isOpen: false, type: null, targetDay: null });
-  }, [deleteConfirmation, schedule, dayTitles, selectedAthleteId, weekDatesFull, pushToHistory]);
+  }, [deleteConfirmation, schedule, dayTitles, selectedAthleteId, weekDatesFull, pushToHistory, saver]);
   const handleSaveTemplate = async () => {
     if (!saveTemplateModal.name.trim()) return;
     const drillsToSave = schedule[saveTemplateModal.day].map((d) => ({ ...d }));
@@ -1842,7 +1762,7 @@ export default function TrackFieldPlanner() {
     ) {
       return;
     }
-    await flushAllSaves();
+    await saver.flushAll();
     setIsLoading(true);
     try {
       const drillsObj = tpl.drills || {};
@@ -1867,9 +1787,8 @@ export default function TrackFieldPlanner() {
             newSchedule[day] = dayDrills;
             newTitles[day] = tpl.title || 'Template Workout';
             upserts.push({
-              athlete_id: selectedAthleteId,
-              workout_date: dateStr,
-              workout_title: tpl.title || 'Template Workout',
+              date: dateStr,
+              title: tpl.title || 'Template Workout',
               drills: dayDrills,
             });
           }
@@ -1885,19 +1804,15 @@ export default function TrackFieldPlanner() {
           newSchedule[day] = dayDrills;
           newTitles[day] = tpl.title || 'Template Workout';
           upserts.push({
-            athlete_id: selectedAthleteId,
-            workout_date: dateStr,
-            workout_title: tpl.title || 'Template Workout',
+            date: dateStr,
+            title: tpl.title || 'Template Workout',
             drills: dayDrills,
           });
         }
       }
 
       if (upserts.length > 0) {
-        const { error } = await supabase
-          .from('track_athlete_workouts')
-          .upsert(upserts, { onConflict: 'athlete_id,workout_date' });
-        if (error) throw error;
+        await saver.replaceDays(selectedAthleteId, upserts);
       }
 
       setSchedule(newSchedule);
@@ -1928,21 +1843,12 @@ export default function TrackFieldPlanner() {
 
     // Write any pending edits of the current week first, then warn before
     // copying it over future weeks that already contain a program.
-    await flushAllSaves();
-    if (endWeek > startWeek) {
-      const firstFuture = new Date(currentWeekStart);
-      firstFuture.setDate(firstFuture.getDate() + 7);
-      const lastFuture = new Date(currentWeekStart);
-      lastFuture.setDate(lastFuture.getDate() + (endWeek - startWeek) * 7 + 6);
-      const { data: existingRows } = await supabase
-        .from('track_athlete_workouts')
-        .select('workout_date, drills')
-        .eq('athlete_id', selectedAthleteId)
-        .gte('workout_date', getDbDateStr(firstFuture))
-        .lte('workout_date', getDbDateStr(lastFuture));
-      const filledDays = (existingRows || []).filter(
-        (r) => Array.isArray(r.drills) && r.drills.length > 0
-      ).length;
+    let savedDays = false;
+    try {
+      await saver.flushAll();
+      const futureDates = datesFrom(1, endWeek - startWeek);
+      const existing = futureDates.length > 0 ? await saver.peekDays(selectedAthleteId, futureDates) : {};
+      const filledDays = countFilled(existing);
       if (
         filledDays > 0 &&
         !window.confirm(
@@ -1951,10 +1857,7 @@ export default function TrackFieldPlanner() {
       ) {
         return;
       }
-    }
-
-    setIsLoading(true);
-    try {
+      setIsLoading(true);
       const upserts = [];
       const compiledWeeks = [];
 
@@ -1977,9 +1880,8 @@ export default function TrackFieldPlanner() {
           weekDrillsObj[day] = dayDrillsCloned;
 
           upserts.push({
-            athlete_id: selectedAthleteId,
-            workout_date: dateStr,
-            workout_title: name,
+            date: dateStr,
+            title: name,
             drills: dayDrillsCloned,
           });
         }
@@ -1991,11 +1893,9 @@ export default function TrackFieldPlanner() {
         });
       }
 
-      const { error: upsertError } = await supabase
-        .from('track_athlete_workouts')
-        .upsert(upserts, { onConflict: 'athlete_id,workout_date' });
-
-      if (upsertError) throw upsertError;
+      await saver.replaceDays(selectedAthleteId, upserts, existing);
+      savedDays = true;
+      showWeek(Object.fromEntries(upserts.slice(0, 7).map((row) => [row.date, row])));
 
       const macroPayload = {
         program_name: name,
@@ -2017,39 +1917,14 @@ export default function TrackFieldPlanner() {
 
       await fetchLibraryData();
 
-      // Trigger calendar refetch instantly
-      const endStr = getDbDateStr(weekDatesFull[6]);
-      const { data: refetchedWorkouts } = await supabase
-        .from('track_athlete_workouts')
-        .select('*')
-        .eq('athlete_id', selectedAthleteId)
-        .gte('workout_date', weekStartDateStr)
-        .lte('workout_date', endStr);
-
-      const newSchedule = {};
-      const newTitles = {};
-      DAYS_OF_WEEK.forEach((day) => {
-        newSchedule[day] = [];
-        newTitles[day] = '';
-      });
-      if (refetchedWorkouts) {
-        refetchedWorkouts.forEach((record) => {
-          const recordDate = new Date(record.workout_date);
-          const dayName = JS_DAYS[recordDate.getDay()];
-          if (dayName && DAYS_OF_WEEK.includes(dayName)) {
-            newSchedule[dayName] = record.drills || [];
-            newTitles[dayName] = record.workout_title || '';
-          }
-        });
-      }
-      setSchedule(newSchedule);
-      setDayTitles(newTitles);
-      pushToHistory(newSchedule, newTitles);
-
       handleToast(`Successfully saved Block: ${name} across Weeks ${startWeek} to ${endWeek}`);
     } catch (err) {
       console.error("Error in handleSaveBlockRange:", err);
-      handleToast(`Block replication failed: ${err.message}`);
+      handleToast(
+        savedDays
+          ? `The weeks were written, but the block was not added to the library: ${err.message}`
+          : `Block not saved: ${err.message}`
+      );
     } finally {
       setIsLoading(false);
     }
@@ -2463,6 +2338,18 @@ export default function TrackFieldPlanner() {
     }, 150);
   };
 
+  if (loadError && !isLoading) {
+    return (
+      <div className={`min-h-screen flex flex-col items-center justify-center gap-4 px-6 text-center font-sans ${isDarkMode ? 'dark bg-slate-950 text-slate-50' : 'bg-[#F4F5F7] text-slate-900'}`}>
+        <h1 className="text-lg font-bold">Couldn&apos;t load the program</h1>
+        <p className="text-sm text-slate-500 max-w-sm">Nothing was changed or deleted. Check your internet connection. ({loadError})</p>
+        <button type="button" onClick={retryLoad} className="px-5 py-2.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-sm font-bold">
+          Try again
+        </button>
+      </div>
+    );
+  }
+
   if (isLoading) {
     return (
       <div className={`min-h-screen flex flex-col items-center justify-center font-sans ${isDarkMode ? 'dark bg-slate-950 text-slate-50' : 'bg-[#F4F5F7] text-slate-900'}`}>
@@ -2488,6 +2375,13 @@ export default function TrackFieldPlanner() {
           <span className="font-medium text-sm">{toastMessage}</span>
         </div>
       )}
+      <SaveStatus
+        unsaved={saveState.unsaved}
+        conflicts={saveState.conflicts}
+        athletes={athletes}
+        onRetry={() => saver.flushAll()}
+        onResolve={handleResolveConflict}
+      />
       {showToday && <TodayPage athletes={athletes} onClose={() => setShowToday(false)} />}
       {showProfileModal && selectedAthlete && (
         <AthleteProfileModal
