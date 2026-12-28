@@ -247,3 +247,21 @@ test('a library hold keeps reps and seconds, and opens again in separate fields'
   fireEvent.click(screen.getAllByTitle('Edit')[0]);
   expect(screen.getByLabelText('Hold (seconds)').value).toBe('3');
 });
+
+test('the coach sees the program warnings of the week, not in preview', async () => {
+  const lift = (percentage) => ({ ...drill('Back Squat'), percentage });
+  const fly = (reps) => ({ id: 'fly', title: 'Fly 30', type: 'speed_max_velocity', sets: '1', reps, distance: '30', unit: 'meters', percentage: 100 });
+  fake.current = createFakeSupabase({
+    track_athletes: [{ id: A, name: 'Demo Youth', birth_year: new Date().getFullYear() - 15, created_at: '2026-01-01' }],
+    track_athlete_workouts: [row(weekDay(0, -1), 'Last', [lift(80), fly('3')]), row(SAT, 'Now', [lift(85), fly('6')])],
+  });
+  render(<TrackFieldPlanner />);
+  const box = await screen.findByRole('region', { name: 'Program checks' });
+  await waitFor(() => expect(box.textContent).toContain('2 increases in one week'));
+  expect(box.textContent).toContain('Under 18');
+  expect(box.textContent).toContain('Lift load: Squat 80 → 85%');
+  expect(box.textContent).toContain('No heavy calf work');
+  expect(writes()).toEqual([]);
+  fireEvent.click(document.querySelector('.lucide-eye, .lucide-eye-off').closest('button'));
+  await waitFor(() => expect(screen.queryByRole('region', { name: 'Program checks' })).toBeNull());
+});
