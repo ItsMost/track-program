@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Activity, Apple, CalendarDays, ClipboardCheck, LineChart, Loader2, LogOut } from 'lucide-react';
-import { getMyProfile, PortalError } from './api';
+import { getMyProfile, PortalError, saveForOffline, sendOutbox } from './api';
+import { getConnection, resetConnection } from './connection';
+import { clearCopies, readCopy } from './offlineCopy';
+import SyncBanner, { useConnection, useOutbox } from './SyncBanner.jsx';
+import { weekStartOf } from './cairoDate';
 import WeekView from './WeekView.jsx';
 import CheckInForm from './CheckInForm.jsx';
 import GymTimer from './GymTimer.jsx';
@@ -15,6 +19,9 @@ const readSavedCode = () => {
 const saveCode = (code) => {
   try { code ? localStorage.setItem(CODE_KEY, code) : localStorage.removeItem(CODE_KEY); } catch { /* storage blocked */ }
 };
+
+const RETRY_MS = 20000;
+const KEPT_TEXT = "Saved on this phone. It will be sent when you're online.";
 
 export default function AthleteApp() {
   const [code, setCode] = useState(readSavedCode);
@@ -52,7 +59,63 @@ export default function AthleteApp() {
     if (saved) signIn(saved);
   }, [signIn]);
 
+  // Send what is waiting, then show the newest program. Quiet: nothing on screen is reset.
+  const [version, setVersion] = useState(0);
+  const sync = useCallback(async () => {
+    if (!code) return;
+    await sendOutbox(code);
+    try {
+      const data = await getMyProfile(code);
+      setProfile((prev) => {
+        if (!prev) return prev;
+        const same = JSON.stringify(prev.athlete) === JSON.stringify(data.athlete);
+        if (same && prev.today === data.today) return prev;
+        return { ...data, athlete: same ? prev.athlete : data.athlete };
+      });
+      if (!data.offline) {
+        await saveForOffline(code, data);
+        setVersion((v) => v + 1);
+      }
+    } catch { /* the next try or the next opening shows the problem */ }
+  }, [code]);
+
+  const signedIn = !!profile;
+  const athleteId = profile?.athlete.id;
+  const { offline } = useConnection();
+  const { waiting } = useOutbox(athleteId);
+  useEffect(() => {
+    if (!signedIn) return undefined;
+    sync();
+    const now = () => { resetConnection(); sync(); };
+    const onVisible = () => { if (document.visibilityState === 'visible') now(); };
+    window.addEventListener('online', now);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.removeEventListener('online', now);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [signedIn, sync]);
+
+  // Weak signal gives no "online" event: keep trying while something is missing.
+  const needsRetry = signedIn && (offline || waiting.length > 0);
+  useEffect(() => {
+    if (!needsRetry) return undefined;
+    const t = setInterval(sync, RETRY_MS);
+    return () => clearInterval(t);
+  }, [needsRetry, sync]);
+
+  const drillTitle = (date, drillId) => {
+    const days = readCopy(code, `week:${weekStartOf(date)}`)?.data?.workouts || [];
+    return days.find((w) => w.workout_date === date)?.drills?.find((d) => d.id === drillId)?.title || 'Exercise';
+  };
+
   const signOut = () => {
+    const warnings = [
+      waiting.length > 0 && `${waiting.length} not sent yet. They stay on this phone and are sent when you sign in here again.`,
+      getConnection().offline && "You have no internet, so you can't open your program again until you are online.",
+    ].filter(Boolean);
+    if (warnings.length && !window.confirm(`${warnings.join('\n\n')}\n\nChange code anyway?`)) return;
+    clearCopies(code);
     saveCode('');
     setCode('');
     setProfile(null);
@@ -73,7 +136,7 @@ export default function AthleteApp() {
         athlete={profile.athlete}
         onExit={(saved) => {
           setSession(null);
-          if (saved) showToast('Session saved');
+          if (saved) showToast(saved === 'kept' ? KEPT_TEXT : 'Session saved');
         }}
       />
     );
@@ -105,20 +168,24 @@ export default function AthleteApp() {
         </div>
       </header>
 
+      <SyncBanner athleteId={athleteId} drillTitle={drillTitle} onSend={() => { resetConnection(); return sync(); }} />
+
       <main className="max-w-md mx-auto px-4 pt-4 pb-28 break-words">
         {tab === 'week' ? (
           <WeekView
+            key={profile.current_week_start}
+            version={version}
             code={code}
             today={profile.today}
             currentWeekStart={profile.current_week_start}
             onStartSession={(date, drills) => setSession({ date, drills })}
           />
         ) : tab === 'checkin' ? (
-          <CheckInForm code={code} today={profile.today} onSaved={() => showToast('Check-in saved')} />
+          <CheckInForm code={code} today={profile.today} onSaved={(data) => showToast(data?.queued ? KEPT_TEXT : 'Check-in saved')} />
         ) : tab === 'fuel' ? (
-          <NutritionView code={code} />
+          <NutritionView code={code} version={version} />
         ) : (
-          <ProgressView code={code} today={profile.today} />
+          <ProgressView code={code} today={profile.today} version={version} />
         )}
       </main>
 
@@ -133,7 +200,7 @@ export default function AthleteApp() {
 
       {toast && (
         <div role="status" className="fixed bottom-20 inset-x-0 flex justify-center z-30 pointer-events-none">
-          <span className="px-4 py-2 rounded-xl bg-slate-900 text-white dark:bg-white dark:text-slate-900 text-sm font-medium shadow-lg">{toast}</span>
+          <span className="px-4 py-2 rounded-xl bg-slate-900 text-white dark:bg-white dark:text-slate-900 text-sm font-medium shadow-lg mx-4 text-center">{toast}</span>
         </div>
       )}
     </div>

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, Loader2, Pencil } from 'lucide-react';
+import { Check, Clock, Loader2, Pencil } from 'lucide-react';
 import { submitDrillResult } from './api';
 
 const base = (type) => String(type || '').toLowerCase().split('_')[0];
@@ -54,8 +54,8 @@ export default function DrillResult({ code, date, drill, saved, canLog, onSaved 
       )}
       {hasSaved && !open && (
         <p dir="auto" className="text-[12.5px] text-teal-700 dark:text-teal-300 tabular-nums flex items-center gap-1">
-          <Check className="w-3.5 h-3.5 shrink-0" />
-          <span className="min-w-0">{saved.result || '—'}{saved.rpe != null ? ` · RPE ${saved.rpe}` : ''}</span>
+          {saved.pending ? <Clock className="w-3.5 h-3.5 shrink-0" /> : <Check className="w-3.5 h-3.5 shrink-0" />}
+          <span className="min-w-0">{saved.result || '—'}{saved.rpe != null ? ` · RPE ${saved.rpe}` : ''}{saved.pending ? ' · Waiting to send' : ''}</span>
         </p>
       )}
       {canLog && canLogDrill(drill) && !open && (

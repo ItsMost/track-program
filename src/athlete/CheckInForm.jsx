@@ -40,7 +40,7 @@ export default function CheckInForm({ code, today, onSaved }) {
     setSaving(true);
     setError('');
     try {
-      await submitCheckin(code, date, {
+      const data = await submitCheckin(code, date, {
         sleep: form.sleep,
         soreness: form.soreness,
         ankle_pain: form.ankle_pain,
@@ -53,7 +53,7 @@ export default function CheckInForm({ code, today, onSaved }) {
         session_minutes: num(form.session_minutes),
         athlete_note: form.athlete_note?.trim() || undefined,
       });
-      onSaved?.();
+      onSaved?.(data);
     } catch (err) {
       setError(err.message);
     } finally {

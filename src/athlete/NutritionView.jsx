@@ -12,7 +12,7 @@ const DAYS_LABEL = Object.fromEntries(SUPPLEMENT_DAYS.map((d) => [d.value, d.lab
 const SLOT_LABEL = { pre_training: 'Pre-training', post_training: 'Post-training' };
 const fmtNum = (n) => new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 }).format(n);
 
-export default function NutritionView({ code }) {
+export default function NutritionView({ code, version }) {
   const [state, setState] = useState({ loading: true, error: '', data: null });
 
   useEffect(() => {
@@ -21,7 +21,7 @@ export default function NutritionView({ code }) {
       .then((d) => active && setState({ loading: false, error: '', data: d }))
       .catch((e) => active && setState({ loading: false, error: e.message, data: null }));
     return () => { active = false; };
-  }, [code]);
+  }, [code, version]);
 
   if (state.loading) return <div className="flex justify-center py-10"><Loader2 className="w-6 h-6 text-orange-500 animate-spin" aria-label="Loading" /></div>;
   if (state.error) return <p role="alert" className="text-sm text-rose-600 dark:text-rose-400 py-4">{state.error}</p>;

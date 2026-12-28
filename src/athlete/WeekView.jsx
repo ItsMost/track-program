@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Loader2, Play } from 'lucide-react';
 import { getMyDrillResults, getMyWeek } from './api';
 import DrillResult from './DrillResult.jsx';
@@ -45,29 +45,33 @@ const restLabel = (d) => {
   return repRestSec || setRestSec ? `Rest ${d.rest}` : '';
 };
 
-export default function WeekView({ code, today, currentWeekStart, onStartSession }) {
+export default function WeekView({ code, today, currentWeekStart, version = 0, onStartSession }) {
   const [weekStart, setWeekStart] = useState(currentWeekStart);
   const [state, setState] = useState({ loading: true, error: '', workouts: [] });
 
+  const shown = useRef('');
   useEffect(() => {
     let active = true;
-    setState((s) => ({ ...s, loading: true, error: '' }));
+    // Another week shows the spinner; newer data for the same week replaces it quietly.
+    const place = `${code}|${weekStart}`;
+    if (shown.current !== place) setState((s) => ({ ...s, loading: true, error: '' }));
+    shown.current = place;
     getMyWeek(code, weekStart)
       .then((data) => active && setState({ loading: false, error: '', workouts: data.workouts || [] }))
       .catch((e) => active && setState({ loading: false, error: e.message, workouts: [] }));
     return () => { active = false; };
-  }, [code, weekStart]);
+  }, [code, weekStart, version]);
 
   // Results this athlete logged per drill, keyed "YYYY-MM-DD|drillId".
   const [results, setResults] = useState({});
+  useEffect(() => { setResults({}); }, [code, weekStart]);
   useEffect(() => {
     let active = true;
-    setResults({});
     getMyDrillResults(code, weekStart, addDays(weekStart, 6))
       .then((data) => active && setResults(Object.fromEntries((data.results || []).map((r) => [`${r.workout_date}|${r.drill_id}`, r]))))
       .catch(() => { /* results not available yet: logging still works per drill */ });
     return () => { active = false; };
-  }, [code, weekStart]);
+  }, [code, weekStart, version]);
   const yesterday = addDays(today, -1);
 
   const isCurrent = weekStart >= currentWeekStart;
@@ -153,7 +157,7 @@ export default function WeekView({ code, today, currentWeekStart, onStartSession
                     </p>
                     {d.details && <p dir="auto" className="mt-1 text-[12.5px] leading-relaxed text-slate-500 dark:text-slate-400">{d.details}</p>}
                     <DrillResult
-                      key={`${iso}|${d.id}|${results[`${iso}|${d.id}`]?.updated_at || ''}`}
+                      key={`${iso}|${d.id}`}
                       code={code}
                       date={iso}
                       drill={d}

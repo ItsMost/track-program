@@ -23,7 +23,8 @@ self.addEventListener('activate', (event) => {
     caches.keys().then((cacheNames) => {
       return Promise.all(
         cacheNames.map((cache) => {
-          if (cache !== CACHE_NAME) {
+          // Only this file's own old copies: the athlete page keeps its own.
+          if (cache.startsWith('track-field-lab-') && cache !== CACHE_NAME) {
             return caches.delete(cache);
           }
         })
