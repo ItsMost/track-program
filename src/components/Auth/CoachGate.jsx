@@ -8,7 +8,11 @@ import { supabase, isRealSupabase } from '../../supabaseClient';
 export default function CoachGate({ children }) {
   const [session, setSession] = useState(null);
   const [checking, setChecking] = useState(isRealSupabase);
-  const [isCoach, setIsCoach] = useState(null);
+  // Answer for one account: 'coach', 'denied' or 'unreachable' (no reply).
+  const [verdict, setVerdict] = useState({ userId: null, status: null });
+  const [attempt, setAttempt] = useState(0);
+  const userId = session?.user?.id ?? null;
+  const status = verdict.userId === userId ? verdict.status : null;
 
   useEffect(() => {
     if (!isRealSupabase) return undefined;
@@ -19,8 +23,9 @@ export default function CoachGate({ children }) {
       setChecking(false);
     });
     const { data: sub } = supabase.auth.onAuthStateChange((_event, next) => {
+      // Supabase sends SIGNED_IN every time the tab becomes visible again. The
+      // answer is kept while the account is the same, so the planner stays open.
       setSession(next);
-      setIsCoach(null);
     });
     return () => {
       active = false;
@@ -30,26 +35,31 @@ export default function CoachGate({ children }) {
 
   // Ask the database whether this account is the registered coach.
   useEffect(() => {
-    if (!isRealSupabase || !session) return;
+    if (!isRealSupabase || !userId) return undefined;
     let active = true;
     supabase.rpc('track_is_coach').then(({ data, error }) => {
       if (!active) return;
+      let answer = data === true ? 'coach' : 'denied';
       // Before the RLS migration runs the function does not exist yet; the
       // tables are still open then, so a signed-in user can use the planner.
-      if (error && (error.code === 'PGRST202' || /track_is_coach/.test(error.message || ''))) {
-        setIsCoach(true);
-      } else {
-        setIsCoach(!error && data === true);
-      }
+      if (error) answer = error.code === 'PGRST202' || /track_is_coach/.test(error.message || '') ? 'coach' : 'unreachable';
+      setVerdict({ userId, status: answer });
     });
     return () => {
       active = false;
     };
-  }, [session]);
+  }, [userId, attempt]);
+
+  useEffect(() => {
+    if (status !== 'unreachable') return undefined;
+    const retry = () => setAttempt((n) => n + 1);
+    window.addEventListener('online', retry);
+    return () => window.removeEventListener('online', retry);
+  }, [status]);
 
   if (!isRealSupabase) return children;
 
-  if (checking || (session && isCoach === null)) {
+  if (checking || (session && status === null)) {
     return (
       <Screen>
         <Loader2 className="w-6 h-6 text-orange-500 animate-spin" aria-label="Checking sign-in" />
@@ -59,7 +69,25 @@ export default function CoachGate({ children }) {
 
   if (!session) return <CoachLogin />;
 
-  if (!isCoach) {
+  if (status === 'unreachable') {
+    return (
+      <Screen>
+        <div className="w-full max-w-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4 text-center">
+          <h1 className="text-lg font-semibold text-slate-900 dark:text-slate-50">Can&apos;t reach the server</h1>
+          <p className="text-sm text-slate-600 dark:text-slate-300">Check your internet connection. You are still signed in.</p>
+          <button
+            type="button"
+            onClick={() => setAttempt((n) => n + 1)}
+            className="w-full py-2.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-sm font-semibold"
+          >
+            Try again
+          </button>
+        </div>
+      </Screen>
+    );
+  }
+
+  if (status !== 'coach') {
     return (
       <Screen>
         <div className="w-full max-w-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4 text-center">

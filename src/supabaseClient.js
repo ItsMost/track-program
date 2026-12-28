@@ -90,6 +90,17 @@ class MockSupabaseQuery {
     return this;
   }
 
+  in(column, values) {
+    const prevFilter = this.currentFilter;
+    this.currentFilter = (item) => prevFilter(item) && values.map(String).includes(String(item[column]));
+    return this;
+  }
+
+  // Like supabase-js; the local database has nothing to retry.
+  retry() {
+    return this;
+  }
+
   gte(column, value) {
     const prevFilter = this.currentFilter;
     this.currentFilter = (item) => prevFilter(item) && item[column] >= value;
